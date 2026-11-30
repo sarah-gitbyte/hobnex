@@ -1,0 +1,28 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "hobnex-app",
+          "appId": "1:541074955828:android:dce57392f3c0a8c4b3f461",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "hobnex-app",
+          "configurations": {
+            "android": "1:541074955828:android:dce57392f3c0a8c4b3f461",
+            "ios": "1:541074955828:ios:2397cb432b41d9a6b3f461",
+            "macos": "1:541074955828:ios:2397cb432b41d9a6b3f461",
+            "web": "1:541074955828:web:7f8bc66af5db05dbb3f461",
+            "windows": "1:541074955828:web:c0f7c9cd2219591fb3f461"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,225 +1,296 @@
-﻿import '../models/hobnex_models.dart';
+﻿import 'dart:convert';
+import 'dart:math';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import '../models/hobnex_models.dart';
 
 class HobnexAgentService {
+  static const String _apiKey = String.fromEnvironment('GEMINI_API_KEY');
+
   static const List<Map<String, String>> twelveHobbyThemes = [
-    {'name': 'Seni Lukis & Ilustrasi', 'icon': '🎨'},
-    {'name': 'Kraf Kertas & Origami', 'icon': '📄'},
+    {'name': 'Seni & Lukisan', 'icon': '🎨'},
+    {'name': 'Kraf & DIY', 'icon': '✂️'},
     {'name': 'Fotografi & Videografi', 'icon': '📸'},
-    {'name': 'Penulisan & Journaling', 'icon': '✍️'},
-    {'name': 'Muzik & Irama', 'icon': '🎵'},
-    {'name': 'Koding & Logik Digital', 'icon': '💻'},
-    {'name': 'Kecergasan & Regangan', 'icon': '🏃'},
-    {'name': 'Masakan & Minuman Ringkas', 'icon': '🍹'},
-    {'name': 'Tanaman Mini & Alam', 'icon': '🌱'},
-    {'name': 'Teka-teki & Strategi', 'icon': '🧩'},
-    {'name': 'Fesyen & DIY Aksesori', 'icon': '🧶'},
-    {'name': 'Reka Bentuk & Kaligrafi', 'icon': '✒️'},
+    {'name': 'Muzik & Audio', 'icon': '🎵'},
+    {'name': 'Penulisan Kreatif', 'icon': '✍️'},
+    {'name': 'Masakan & Pastri', 'icon': '🧁'},
+    {'name': 'Berkebun & Alam', 'icon': '🌱'},
+    {'name': 'Sukan & Kecergasan', 'icon': '🏃'},
+    {'name': 'Teknologi & Koding', 'icon': '💻'},
+    {'name': 'Permainan & Teka-teki', 'icon': '🧩'},
+    {'name': 'Fesyen & Jahitan', 'icon': '🧵'},
+    {'name': 'Koleksi & Origami', 'icon': '🦢'},
   ];
 
-  static GeneratedHobbyResult generateHobbyRecommendation({
+  static Future<GeneratedHobbyResult> generateAgenticHobby({
+    required String selectedTheme,
+    required double budget,
+    required int freeMinutes,
+    required String availableResources,
+    required List<String> pastFeedbackHistory,
+  }) async {
+    if (_apiKey.trim().isEmpty) {
+      return _wrapFallbackWithWarning(
+        warning: 'Kunci API kosong! Pastikan guna --dart-define=GEMINI_API_KEY=...',
+        selectedTheme: selectedTheme,
+        budget: budget,
+        freeMinutes: freeMinutes,
+        availableResources: availableResources,
+      );
+    }
+
+    try {
+      final historyContext = pastFeedbackHistory.isEmpty
+          ? 'Tiada sejarah cabaran lagi.'
+          : pastFeedbackHistory.join('; ');
+
+      final prompt = '''
+Anda ialah pereka cabaran kreatif & jurulatih hobi untuk remaja dalam aplikasi HobNex.
+Jana SATU cadangan hobi yang segar dan spesifik berdasarkan input pengguna:
+- Tema: $selectedTheme
+- Bajet: RM ${budget.toStringAsFixed(2)}
+- Masa Luang: $freeMinutes minit
+- Sumber Sedia Ada: ${availableResources.isEmpty ? 'Bahan asas di rumah' : availableResources}
+- Sejarah Maklum Balas: $historyContext
+
+SYARAT WAJIB:
+1. "description" MESTI dalam Bahasa Melayu yang lengkap mengandungi:
+   - Pengenalan menarik mengapa hobi ini menyeronokkan.
+   - Bahagian "Cara-cara Bermula:" dengan 4 hingga 5 langkah bernombor (1., 2., 3., 4., 5.) yang jelas dan praktikal.
+2. "custom_challenges" MESTI mengandungi 6 Mini Challenges yang SANGAT UNIK, "OUT-OF-THE-BOX", dan menyeronokkan seperti cabaran permainan (2 "low", 2 "mid", 2 "high"):
+   - DILARANG menggunakan tajuk klise seperti "Langkah Mula" atau "Latihan Asas".
+   - Gunakan mekanik cabaran kreatif berbeza bagi setiap cabaran (kekangan pelik, objek rawak, time-attack + twist, mashup dua gaya, transformasi bahan terbuang, dan karya penceritaan).
+
+Pulangkan JSON SAHAJA mengikut struktur tepat ini:
+{
+  "theme_name": "$selectedTheme",
+  "hobby_title": "Nama Hobi Spesifik",
+  "description": "Pengenalan...\\n\\nCara-cara Bermula:\\n1. ...\\n2. ...\\n3. ...\\n4. ...",
+  "required_materials": ["bahan 1", "bahan 2", "bahan 3"],
+  "difficulty_level": "Mudah - Sederhana",
+  "estimated_minutes": $freeMinutes,
+  "next_hobby_suggestion": "Cadangan hobi lanjutan",
+  "custom_challenges": [
+    {"difficulty_level": "low", "title": "Tajuk Unik Low 1", "instruction": "Arahan cabaran...", "estimated_minutes": 10},
+    {"difficulty_level": "low", "title": "Tajuk Unik Low 2", "instruction": "Arahan cabaran...", "estimated_minutes": 15},
+    {"difficulty_level": "mid", "title": "Tajuk Unik Mid 1", "instruction": "Arahan cabaran...", "estimated_minutes": 25},
+    {"difficulty_level": "mid", "title": "Tajuk Unik Mid 2", "instruction": "Arahan cabaran...", "estimated_minutes": 30},
+    {"difficulty_level": "high", "title": "Tajuk Unik High 1", "instruction": "Arahan cabaran...", "estimated_minutes": 45},
+    {"difficulty_level": "high", "title": "Tajuk Unik High 2", "instruction": "Arahan cabaran...", "estimated_minutes": 60}
+  ]
+}
+''';
+
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      );
+
+      final response = await http.post(
+        uri,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': _apiKey.trim(),
+        },
+        body: jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt}
+              ]
+            }
+          ],
+          'generationConfig': {
+            'responseMimeType': 'application/json',
+            'temperature': 1.0,
+          },
+        }),
+      );
+
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}: ${response.body}');
+      }
+
+      final bodyMap = jsonDecode(response.body) as Map<String, dynamic>;
+      final candidates = bodyMap['candidates'] as List<dynamic>?;
+      final rawText = candidates?[0]['content']['parts'][0]['text']?.toString() ?? '';
+
+      final cleanJson = _extractJsonObject(rawText);
+      final Map<String, dynamic> decoded = jsonDecode(cleanJson);
+
+      final rawChallenges =
+          (decoded['custom_challenges'] as List<dynamic>? ?? [])
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .where((e) =>
+                  (e['title']?.toString().isNotEmpty ?? false) &&
+                  (e['instruction']?.toString().isNotEmpty ?? false))
+              .toList();
+
+      final hobbyTitle = decoded['hobby_title']?.toString() ??
+          'Eksplorasi Kreatif $selectedTheme';
+
+      return GeneratedHobbyResult(
+        themeName: decoded['theme_name']?.toString() ?? selectedTheme,
+        hobbyTitle: hobbyTitle,
+        description: decoded['description']?.toString() ?? '',
+        requiredMaterials: (decoded['required_materials'] as List<dynamic>? ??
+                ['Bahan sedia ada'])
+            .map((e) => e.toString())
+            .toList(),
+        difficultyLevel:
+            decoded['difficulty_level']?.toString() ?? 'Mudah - Sederhana',
+        estimatedMinutes:
+            int.tryParse(decoded['estimated_minutes']?.toString() ?? '') ??
+                freeMinutes,
+        estimatedCost: (budget * 0.4).clamp(0.0, budget),
+        nextHobbySuggestion: decoded['next_hobby_suggestion']?.toString() ??
+            'Projek Lanjutan $selectedTheme',
+        customChallenges: rawChallenges.isNotEmpty
+            ? rawChallenges
+            : generateThreeTierChallenges(
+                hobbyTitle: hobbyTitle,
+                baseMinutes: freeMinutes,
+              ),
+      );
+    } catch (e) {
+      debugPrint('❌ RALAT GEMINI API: $e');
+      return _wrapFallbackWithWarning(
+        warning: '$e',
+        selectedTheme: selectedTheme,
+        budget: budget,
+        freeMinutes: freeMinutes,
+        availableResources: availableResources,
+      );
+    }
+  }
+
+  static String _extractJsonObject(String raw) {
+    final cleaned = raw.replaceAll('```json', '').replaceAll('```', '').trim();
+    final start = cleaned.indexOf('{');
+    final end = cleaned.lastIndexOf('}');
+    if (start != -1 && end != -1 && end > start) {
+      return cleaned.substring(start, end + 1);
+    }
+    return cleaned;
+  }
+
+  static GeneratedHobbyResult _wrapFallbackWithWarning({
+    required String warning,
     required String selectedTheme,
     required double budget,
     required int freeMinutes,
     required String availableResources,
   }) {
-    final resLower = availableResources.toLowerCase();
-    final hasWatercolor =
-        resLower.contains('cat air') || resLower.contains('watercolor');
-    final hasColorPaper =
-        resLower.contains('kertas warna') || resLower.contains('origami');
-    final hasPhone =
-        resLower.contains('telefon') || resLower.contains('kamera');
+    final fallback = _buildDetailedFallbackHobby(
+      selectedTheme: selectedTheme,
+      budget: budget,
+      freeMinutes: freeMinutes,
+      availableResources: availableResources,
+    );
+    return GeneratedHobbyResult(
+      themeName: fallback.themeName,
+      hobbyTitle: '${fallback.hobbyTitle} (Mod Sandaran)',
+      description: '⚠️ Info API: $warning\n\n${fallback.description}',
+      requiredMaterials: fallback.requiredMaterials,
+      difficultyLevel: fallback.difficultyLevel,
+      estimatedMinutes: fallback.estimatedMinutes,
+      estimatedCost: (0.4 * budget).clamp(0.0, budget),
+      nextHobbySuggestion: fallback.nextHobbySuggestion,
+      customChallenges: fallback.customChallenges,
+    );
+  }
 
-    String title;
-    String desc;
-    List<String> materials;
-    String nextHobby;
+  static GeneratedHobbyResult _buildDetailedFallbackHobby({
+    required String selectedTheme,
+    required double budget,
+    required int freeMinutes,
+    required String availableResources,
+  }) {
+    final resourcesText =
+        availableResources.isEmpty ? 'bahan asas di rumah' : availableResources;
+    final materialsList = availableResources.isEmpty
+        ? ['Kertas', 'Pen / Pensel', 'Telefon pintar']
+        : availableResources
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
 
-    switch (selectedTheme) {
-      case 'Seni Lukis & Ilustrasi':
-        if (hasWatercolor || budget >= 10) {
-          title = 'Lakaran Cat Air Pastel (Mini Postcard)';
-          desc =
-              'Menghasilkan poskad pemandangan atau corak abstrak ringkas menggunakan teknik sapuan basah-atas-basah.';
-          materials = [
-            if (hasWatercolor) 'Cat air sedia ada' else 'Set cat air asas',
-            'Kertas tebal / kertas lukisan',
-            'Berus & bekas air',
-          ];
-          nextHobby = 'Kaligrafi Moden & Brush Lettering';
-        } else {
-          title = 'Doodle Art & Lakaran Pensel';
-          desc =
-              'Melukis corak geometri dan karakter ringkas tanpa memerlukan peralatan mahal.';
-          materials = ['Pensel / pen hitam', 'Kertas A4 atau buku nota'];
-          nextHobby = 'Lakaran Cat Air Pastel';
-        }
-        break;
-
-      case 'Kraf Kertas & Origami':
-        title = hasColorPaper
-            ? 'Origami Modular & Penanda Buku 3D'
-            : 'Kraf Lipatan Kertas Geometrik';
-        desc =
-            'Membina bentuk haiwan, bintang, dan penanda buku kreatif melalui teknik lipatan tepat.';
-        materials = [
-          if (hasColorPaper)
-            'Kertas warna sedia ada'
-          else
-            'Kertas A4 dipotong segi empat',
-          'Pembaris & gunting',
-        ];
-        nextHobby = 'Scrapbooking & Kad Ucapan DIY';
-        break;
-
-      case 'Fotografi & Videografi':
-        title = 'Fotografi Cahaya Semula Jadi & Komposisi';
-        desc =
-            'Merakam objek harian menggunakan sudut dramatik, pantulan, dan aturan pertiga.';
-        materials = [
-          if (hasPhone) 'Kamera telefon sedia ada' else 'Telefon pintar',
-          'Cahaya tingkap / luar rumah',
-        ];
-        nextHobby = 'Suntingan Video Pendek Sinematik';
-        break;
-
-      case 'Penulisan & Journaling':
-        title = 'Creative Micro-Story & Aesthetic Journal';
-        desc =
-            'Menulis cerita pendek 150 patah perkataan dan menghias muka surat jurnal harian.';
-        materials = ['Buku nota', 'Pen warna / highlighter', 'Kertas terpakai'];
-        nextHobby = 'Penulisan Skrip & Puisi Moden';
-        break;
-
-      case 'Muzik & Irama':
-        title = 'Beatboxing Asas & Latihan Ritma';
-        desc =
-            'Melatih corak tempo, ketukan meja, dan irama asas menggunakan aplikasi metronom percuma.';
-        materials = [
-          'Telefon pintar (aplikasi metronom percuma)',
-          'Fon telinga'
-        ];
-        nextHobby = 'Susunan Muzik Digital (Beatmaking)';
-        break;
-
-      case 'Koding & Logik Digital':
-        title = 'Permainan Mini Logik & Kuiz Interaktif';
-        desc =
-            'Membina logik syarat dan fungsi ringkas untuk menghasilkan kuiz interaktif.';
-        materials = ['Komputer riba / telefon', 'Pelayar web percuma'];
-        nextHobby = 'Reka Bentuk Antaramuka UI/UX Aplikasi';
-        break;
-
-      case 'Kecergasan & Regangan':
-        title = 'Rutinan Mobility & Calisthenics Asas';
-        desc =
-            'Senaman berat badan dan regangan postur yang boleh dilakukan di bilik dalam masa singkat.';
-        materials = ['Tikar / permukaan selesa', 'Botol air'];
-        nextHobby = 'Lompat Tali (Jump Rope) Gaya Bebas';
-        break;
-
-      case 'Masakan & Minuman Ringkas':
-        title = 'Mocktail Buah Segar & Snek Tanpa Bakar';
-        desc =
-            'Menyediakan minuman berlapis dan snek sihat menggunakan bahan dapur yang sedia ada.';
-        materials = ['Buah / kordial sedia ada', 'Ais & gelas', 'Sudu'];
-        nextHobby = 'Seni Hiasan Bento & Plating';
-        break;
-
-      case 'Tanaman Mini & Alam':
-        title = 'Penanaman Semula Herba Dapur (Hydro-Jar)';
-        desc =
-            'Menanam daun bawang, pudina, atau selasih dalam balang kaca kitar semula.';
-        materials = [
-          'Balang kaca / botol terpakai',
-          'Keratan herba dapur',
-          'Air bersih'
-        ];
-        nextHobby = 'Terrarium Mini dalam Botol';
-        break;
-
-      case 'Teka-teki & Strategi':
-        title = 'Penyelesaian Kiub Rubik & Teka-Teki Logik';
-        desc =
-            'Menguasai langkah algoritma lapisan pertama hingga selesai dengan pantas.';
-        materials = ['Kiub Rubik / aplikasi teka-teki logik'];
-        nextHobby = 'Catur Taktikal 10-Minit';
-        break;
-
-      case 'Fesyen & DIY Aksesori':
-        title = 'Gelang Tali Simpulan & Pin Beg DIY';
-        desc =
-            'Menghasilkan aksesori peribadi menggunakan benang sulam, manik, atau kain perca.';
-        materials = [
-          'Benang / tali sedia ada',
-          'Gunting',
-          'Manik / butang lama'
-        ];
-        nextHobby = 'Upcycle Beg Tote Lukis Tangan';
-        break;
-
-      default:
-        title = 'Hand Lettering & Kaligrafi Berus';
-        desc =
-            'Menulis petikan motivasi dengan variasi tekanan garisan tebal dan nipis.';
-        materials = ['Pen berus / pen mata bulat', 'Kertas latihan'];
-        nextHobby = 'Tipografi Poster Digital';
-        break;
-    }
-
-    final difficulty = freeMinutes <= 15
-        ? 'Mudah (Sesi Pantas)'
-        : (freeMinutes <= 35 ? 'Sederhana' : 'Mendalam');
-    final estCost = budget <= 0 ? 0.0 : (budget * 0.4).clamp(0.0, budget);
+    final hobbyTitle = 'Eksperimen Kreatif $selectedTheme';
+    final description =
+        'Hobi ini direka khas mengikut bajet RM ${budget.toStringAsFixed(0)} dan masa $freeMinutes minit menggunakan $resourcesText.\n\n'
+        'Cara-cara Bermula:\n'
+        '1. Sediakan ruang kerja yang selesa dan kumpulkan semua bahan ($resourcesText).\n'
+        '2. Pilih satu suasana atau emosi sebagai tema utama.\n'
+        '3. Buat percubaan pantas selama 5 minit tanpa memikirkan kesempurnaan.\n'
+        '4. Tambahkan elemen kejutan seperti tekstur pelik atau sudut baharu.\n'
+        '5. Rakam gambar hasil karya anda untuk dikongsi ke Feed.';
 
     return GeneratedHobbyResult(
       themeName: selectedTheme,
-      hobbyTitle: title,
-      description: desc,
-      requiredMaterials: materials,
-      difficultyLevel: difficulty,
+      hobbyTitle: hobbyTitle,
+      description: description,
+      requiredMaterials: materialsList,
+      difficultyLevel: 'Mudah - Sederhana',
       estimatedMinutes: freeMinutes,
-      estimatedCost: estCost,
-      nextHobbySuggestion: nextHobby,
+      estimatedCost: (0.4 * budget).clamp(0.0, budget),
+      nextHobbySuggestion: 'Cabaran Mashup $selectedTheme',
+      customChallenges: generateThreeTierChallenges(
+        hobbyTitle: hobbyTitle,
+        baseMinutes: freeMinutes,
+      ),
     );
   }
 
   static List<Map<String, dynamic>> generateThreeTierChallenges({
-    required int planId,
     required String hobbyTitle,
     required int baseMinutes,
   }) {
-    final lowMin = baseMinutes < 15 ? 5 : 10;
-    final midMin = baseMinutes < 25 ? 20 : 25;
-    final highMin = baseMinutes < 40 ? 35 : 45;
+    final lowTime = max(10, (baseMinutes * 0.4).round());
+    final midTime = max(20, (baseMinutes * 0.7).round());
+    final highTime = max(35, baseMinutes);
 
     return [
       {
-        'plan_id': planId,
         'difficulty_level': 'low',
-        'title': 'Tahap Low: Langkah Mula $hobbyTitle',
+        'title': 'Cabaran Satu Garis / Tanpa Henti',
         'instruction':
-            'Sediakan bahan dan siapkan percubaan asas pertama dalam $lowMin minit tanpa risau kesempurnaan.',
-        'estimated_minutes': lowMin,
-        'is_completed': 0,
+            'Hasilkan satu draf mini $hobbyTitle tanpa berhenti atau memadam langsung dari mula hingga tamat.',
+        'estimated_minutes': lowTime,
       },
       {
-        'plan_id': planId,
+        'difficulty_level': 'low',
+        'title': 'Misi Objek Rawak Sebelah Kiri',
+        'instruction':
+            'Pandang ke sebelah kiri anda sekarang. Ambil objek pertama yang anda nampak dan jadikan ia inspirasi utama dalam $hobbyTitle.',
+        'estimated_minutes': lowTime + 5,
+      },
+      {
         'difficulty_level': 'mid',
-        'title': 'Tahap Mid: Variasi Teknik $hobbyTitle',
+        'title': 'Time-Attack + Syarat Kejutan',
         'instruction':
-            'Gabungkan sekurang-kurangnya dua teknik atau corak berbeza dalam sesi $midMin minit.',
-        'estimated_minutes': midMin,
-        'is_completed': 0,
+            'Tetapkan pemasa $midTime minit untuk menyiapkan $hobbyTitle, tetapi hanya gunakan maksimum 2 jenis bahan atau warna sahaja.',
+        'estimated_minutes': midTime,
       },
       {
-        'plan_id': planId,
-        'difficulty_level': 'high',
-        'title': 'Tahap High: Karya Mini Lengkap $hobbyTitle',
+        'difficulty_level': 'mid',
+        'title': 'Mashup Dua Dunia Bertentangan',
         'instruction':
-            'Hasilkan satu karya akhir yang kemas dan sedia dikongsi di Feed dalam masa $highMin minit.',
-        'estimated_minutes': highMin,
-        'is_completed': 0,
+            'Gabungkan konsep "Retro Klasik" dengan "Sains Fiksyen Masa Depan" ke dalam satu karya $hobbyTitle.',
+        'estimated_minutes': midTime + 5,
+      },
+      {
+        'difficulty_level': 'high',
+        'title': 'Transformasi Bahan Terbuang (Upcycle Twist)',
+        'instruction':
+            'Cari satu barang terpakai di sekeliling anda dan ubahnya menjadi elemen penting dalam $hobbyTitle.',
+        'estimated_minutes': highTime,
+      },
+      {
+        'difficulty_level': 'high',
+        'title': 'Kapsul Cerita Tanpa Kata',
+        'instruction':
+            'Cipta satu karya penuh $hobbyTitle yang menyampaikan sebuah cerita misteri tanpa menulis sebarang teks penerangan.',
+        'estimated_minutes': highTime + 15,
       },
     ];
   }
@@ -232,11 +303,12 @@ class HobnexAgentService {
     required String defaultNext,
   }) {
     if (enjoymentRating >= 4 && mood == 'Seronok') {
-      return 'Teruskan ke tahap lebih mencabar atau cuba: $defaultNext';
+      return 'Tahap Lanjutan: $defaultNext (Teruskan momentum hebat anda dalam $currentTheme!)';
+    } else if (mood == 'Sukar') {
+      return 'Versi Santai: Eksplorasi Asas $currentTheme dengan langkah lebih ringkas';
+    } else if (mood == 'Bosan' || enjoymentRating <= 2) {
+      return 'Tukar Angin: Cuba tema baharu seperti Fotografi, Kraf DIY atau Muzik';
     }
-    if (enjoymentRating <= 2 || mood == 'Bosan' || mood == 'Sukar') {
-      return 'Cuba hobi lebih santai dalam tema berbeza: Fotografi Cahaya Semula Jadi atau Origami Penanda Buku 3D';
-    }
-    return 'Cadangan seterusnya untuk anda: $defaultNext (berdasarkan minat dalam $currentTheme)';
+    return defaultNext;
   }
 }

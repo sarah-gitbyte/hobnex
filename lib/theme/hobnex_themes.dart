@@ -9,6 +9,7 @@ class HobnexThemeSpec {
   final Color secondary;
   final Color background;
   final Color cardTint;
+  final String backgroundImage;
 
   const HobnexThemeSpec({
     required this.key,
@@ -19,6 +20,7 @@ class HobnexThemeSpec {
     required this.secondary,
     required this.background,
     required this.cardTint,
+    required this.backgroundImage,
   });
 }
 
@@ -27,36 +29,28 @@ class HobnexThemes {
     'floral_pink': HobnexThemeSpec(
       key: 'floral_pink',
       label: 'Floral Pink',
-      subtitle: 'Lembut & ceria untuk perempuan',
+      subtitle: 'Lembut & ceria dengan corak bunga',
       icon: Icons.local_florist,
-      primary: Color(0xFFEC4899),
-      secondary: Color(0xFFF43F5E),
-      background: Color(0xFFFDF2F8),
-      cardTint: Color(0xFFFCE7F3),
+      primary: Color(0xFFF4729B), // Pastel Pink utama (gaya rujukan)
+      secondary: Color(0xFFF89CB8), // Pastel Pink cerah untuk gradient
+      background: Colors.white, // Latar belakang putih bersih
+      cardTint: Color(0xFFFFE4EC), // Tint lembut untuk kad & pill
+      backgroundImage: 'assets/images/floral.bg.jpg',
     ),
     'stars_blue': HobnexThemeSpec(
       key: 'stars_blue',
       label: 'Stars Blue',
-      subtitle: 'Moden & bertenaga untuk lelaki',
+      subtitle: 'Tenang & moden dengan corak bintang',
       icon: Icons.auto_awesome,
-      primary: Color(0xFF2563EB),
-      secondary: Color(0xFF0EA5E9),
-      background: Color(0xFFEFF6FF),
-      cardTint: Color(0xFFDBEAFE),
-    ),
-    'natural_sage': HobnexThemeSpec(
-      key: 'natural_sage',
-      label: 'Natural Sage',
-      subtitle: 'Tenang & neutral untuk semua (unisex)',
-      icon: Icons.eco,
-      primary: Color(0xFF2E7D32),
-      secondary: Color(0xFF8D6E63),
-      background: Color(0xFFF3F7F2),
-      cardTint: Color(0xFFE4EFE3),
+      primary: Color(0xFF5B9CF6), // Pastel Blue utama
+      secondary: Color(0xFF88B9FA), // Pastel Blue cerah untuk gradient
+      background: Colors.white, // Latar belakang putih bersih
+      cardTint: Color(0xFFE0EEFF), // Tint biru lembut untuk kad & pill
+      backgroundImage: 'assets/images/stars.bg.jpg',
     ),
   };
 
   static HobnexThemeSpec byKey(String? key) {
-    return all[key] ?? all['natural_sage']!;
+    return all[key] ?? all['floral_pink']!;
   }
 }

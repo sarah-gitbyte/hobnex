@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "541074955828",
+    "project_id": "hobnex-app",
+    "storage_bucket": "hobnex-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:541074955828:android:dce57392f3c0a8c4b3f461",
+        "android_client_info": {
+          "package_name": "com.example.hobnex"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDj3v0UH1BAlZZo5VNF8sSJNAaH_RcZFV0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
