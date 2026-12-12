@@ -118,7 +118,8 @@ class HobnexFirebaseService {
       await _firestore.collection('mini_challenges').add({
         'plan_id': planRef.id,
         'user_id': uid,
-        'difficulty_level': (ch['difficulty_level']?.toString() ?? 'low').toLowerCase(),
+        'difficulty_level':
+            (ch['difficulty_level']?.toString() ?? 'low').toLowerCase(),
         'title': ch['title'] ?? '',
         'instruction': ch['instruction'] ?? '',
         'estimated_minutes': ch['estimated_minutes'] ?? 15,
@@ -183,14 +184,17 @@ class HobnexFirebaseService {
       base64Image = base64Encode(bytes);
     }
 
-    await _firestore.collection('mini_challenges').doc(challengeId).update({
+    await _firestore.collection('mini_challenges').doc(challengeId).set({
+      'user_id': uid,
+      'title': challengeTitle,
+      'difficulty_level': difficultyLevel,
       'is_completed': true,
       if (base64Image.isNotEmpty) 'photo_url': base64Image,
       'enjoyment_rating': enjoymentRating,
       'feedback_mood': feedbackMood,
       'feedback_note': feedbackNote,
       'next_suggestion': nextSuggestion,
-    });
+    }, SetOptions(merge: true));
 
     if (base64Image.isNotEmpty) {
       await _firestore.collection('feed_posts').add({
@@ -210,14 +214,29 @@ class HobnexFirebaseService {
   }
 
   Future<List<FeedPostModel>> getAllFeedPosts() async {
-    final snap = await _firestore
-        .collection('feed_posts')
-        .orderBy('created_at', descending: true)
-        .get();
+    final snap = await _firestore.collection('feed_posts').get();
 
-    return snap.docs
-        .map((d) => FeedPostModel.fromMap(d.data(), d.id))
-        .toList();
+    final docsWithTime = snap.docs.map((d) {
+      final raw = Map<String, dynamic>.from(d.data());
+      final ts = raw['created_at'];
+      DateTime sortTime = DateTime.fromMillisecondsSinceEpoch(0);
+      if (ts is Timestamp) {
+        sortTime = ts.toDate();
+        raw['created_at'] = sortTime.toIso8601String();
+      } else if (ts is String) {
+        sortTime = DateTime.tryParse(ts) ?? sortTime;
+      } else {
+        sortTime = DateTime.now();
+        raw['created_at'] = sortTime.toIso8601String();
+      }
+      return {'model': FeedPostModel.fromMap(raw, d.id), 'time': sortTime};
+    }).toList();
+
+    docsWithTime.sort(
+      (a, b) => (b['time'] as DateTime).compareTo(a['time'] as DateTime),
+    );
+
+    return docsWithTime.map((e) => e['model'] as FeedPostModel).toList();
   }
 
   // --- ANALYTICAL DASHBOARD ---

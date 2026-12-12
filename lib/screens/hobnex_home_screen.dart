@@ -87,6 +87,15 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
     super.dispose();
   }
 
+  Uint8List? _safeDecodeBase64(String raw) {
+    try {
+      final cleaned = raw.contains(',') ? raw.split(',').last : raw;
+      return base64Decode(cleaned.replaceAll(RegExp(r'\s+'), ''));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Widget _buildHobnexLogoBadge(
     HobnexThemeSpec theme, {
     double size = 48,
@@ -1027,7 +1036,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             ),
           ),
         ),
-      )
+      ),
     );
   }
 
@@ -1358,6 +1367,9 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             )
           else
             ..._feedPosts.map((post) {
+              final imgBytes = post.photoUrl.isNotEmpty
+                  ? _safeDecodeBase64(post.photoUrl)
+                  : null;
               return Container(
                 margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
@@ -1428,13 +1440,13 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                         ],
                       ),
                     ),
-                    if (post.photoUrl.isNotEmpty)
+                    if (imgBytes != null)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(18),
                           child: Image.memory(
-                            base64Decode(post.photoUrl),
+                            imgBytes,
                             height: 210,
                             width: double.infinity,
                             fit: BoxFit.cover,
@@ -1728,7 +1740,9 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         else
           ...List.generate(tierChallenges.length, (idx) {
             final ch = tierChallenges[idx];
-            final hasPhoto = ch.photoUrl != null && ch.photoUrl!.isNotEmpty;
+            final chImgBytes = (ch.photoUrl != null && ch.photoUrl!.isNotEmpty)
+                ? _safeDecodeBase64(ch.photoUrl!)
+                : null;
 
             return Container(
               margin: const EdgeInsets.only(bottom: 12),
@@ -1827,12 +1841,12 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                       color: theme.inkColor,
                     ),
                   ),
-                  if (hasPhoto) ...[
+                  if (chImgBytes != null) ...[
                     const SizedBox(height: 10),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(16),
                       child: Image.memory(
-                        base64Decode(ch.photoUrl!),
+                        chImgBytes,
                         height: 150,
                         width: double.infinity,
                         fit: BoxFit.cover,
