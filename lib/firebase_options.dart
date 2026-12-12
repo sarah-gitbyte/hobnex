@@ -41,7 +41,7 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyBeqW3Wo0JHJiZDRvAIb-EhV27xhxy3tKQ',
+    apiKey: 'AIzaSyDj3v0UH1BAlZZo5VNF8sSJNAaH_RcZFV0',
     appId: '1:541074955828:web:7f8bc66af5db05dbb3f461',
     messagingSenderId: '541074955828',
     projectId: 'hobnex-app',
@@ -59,7 +59,7 @@ class DefaultFirebaseOptions {
   );
 
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyDAwxyOqyKebVHQBdDaDaQt0fkonxM4LCE',
+    apiKey: 'AIzaSyDj3v0UH1BAlZZo5VNF8sSJNAaH_RcZFV0',
     appId: '1:541074955828:ios:2397cb432b41d9a6b3f461',
     messagingSenderId: '541074955828',
     projectId: 'hobnex-app',
@@ -68,7 +68,7 @@ class DefaultFirebaseOptions {
   );
 
   static const FirebaseOptions macos = FirebaseOptions(
-    apiKey: 'AIzaSyDAwxyOqyKebVHQBdDaDaQt0fkonxM4LCE',
+    apiKey: 'AIzaSyDj3v0UH1BAlZZo5VNF8sSJNAaH_RcZFV0',
     appId: '1:541074955828:ios:2397cb432b41d9a6b3f461',
     messagingSenderId: '541074955828',
     projectId: 'hobnex-app',
@@ -77,8 +77,8 @@ class DefaultFirebaseOptions {
   );
 
   static const FirebaseOptions windows = FirebaseOptions(
-    apiKey: 'AIzaSyBeqW3Wo0JHJiZDRvAIb-EhV27xhxy3tKQ',
-    appId: '1:541074955828:web:c0f7c9cd2219591fb3f461',
+    apiKey: 'AIzaSyDj3v0UH1BAlZZo5VNF8sSJNAaH_RcZFV0',
+    appId: '1:541074955828:android:dce57392f3c0',
     messagingSenderId: '541074955828',
     projectId: 'hobnex-app',
     authDomain: 'hobnex-app.firebaseapp.com',

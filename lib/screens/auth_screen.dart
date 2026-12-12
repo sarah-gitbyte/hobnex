@@ -36,6 +36,15 @@ class _AuthScreenState extends State<AuthScreen> {
   final _ageCtrl = TextEditingController(text: '16');
   String? _errorMsg;
 
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    _passCtrl.dispose();
+    _ageCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _submit() async {
     final l = widget.localizations;
     setState(() {
@@ -110,14 +119,14 @@ class _AuthScreenState extends State<AuthScreen> {
     final l = widget.localizations;
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: theme.surfaceTint,
       body: Container(
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: theme.surfaceTint,
           image: DecorationImage(
             image: AssetImage(theme.backgroundImage),
             fit: BoxFit.cover,
-            opacity: 0.16,
+            opacity: 0.24,
             onError: (exception, stackTrace) {},
           ),
         ),
@@ -133,7 +142,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   border: Border.all(color: theme.cardTint, width: 1.5),
                   boxShadow: [
                     BoxShadow(
-                      color: theme.primary.withValues(alpha: 0.12),
+                      color: theme.primary.withValues(alpha: 0.14),
                       blurRadius: 20,
                       offset: const Offset(0, 8),
                     ),
@@ -148,7 +157,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       child: Container(
                         padding: const EdgeInsets.all(3),
                         decoration: BoxDecoration(
-                          color: theme.cardTint.withValues(alpha: 0.45),
+                          color: theme.cardTint.withValues(alpha: 0.55),
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Row(
@@ -162,25 +171,49 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 8),
 
-                    // Ikon & Tajuk HobNex
+                    // Logo Rasmi HobNex
                     Container(
-                      padding: const EdgeInsets.all(16),
+                      width: 96,
+                      height: 96,
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [theme.secondary, theme.primary],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
+                        color: Colors.white,
                         shape: BoxShape.circle,
+                        border: Border.all(color: theme.cardTint, width: 2.5),
+                        boxShadow: [
+                          BoxShadow(
+                            color: theme.primary.withValues(alpha: 0.16),
+                            blurRadius: 14,
+                            offset: const Offset(0, 5),
+                          ),
+                        ],
                       ),
-                      child: Icon(theme.icon, size: 38, color: Colors.white),
+                      clipBehavior: Clip.antiAlias,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Image.asset(
+                          'assets/images/hobnex_logo.png',
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [theme.secondary, theme.primary],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(theme.icon,
+                                size: 38, color: Colors.white),
+                          ),
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Text(
                       'HobNex',
-                      style: TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.bold,
+                      style: theme.headingStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
                         color: theme.primary,
                       ),
                     ),
@@ -189,7 +222,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       _isRegisterMode ? l.createAccount : l.loginAccount,
                       style: TextStyle(
                         fontSize: 13.5,
-                        color: Colors.grey.shade600,
+                        color: theme.inkColor.withValues(alpha: 0.72),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -198,7 +231,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     if (_isRegisterMode) ...[
                       _softInput(
                         controller: _nameCtrl,
-                        label: 'Nama Panggilan',
+                        label: l.tr('Nama Panggilan', 'Nickname'),
                         icon: Icons.person_outline_rounded,
                         theme: theme,
                       ),
@@ -216,7 +249,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         child: Text(
                           l.chooseTheme,
                           style: TextStyle(
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                             fontSize: 13.5,
                             color: theme.primary,
                           ),
@@ -240,7 +273,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                                 decoration: BoxDecoration(
                                   color: selected
-                                      ? t.cardTint.withValues(alpha: 0.75)
+                                      ? t.cardTint.withValues(alpha: 0.85)
                                       : Colors.white,
                                   borderRadius: BorderRadius.circular(18),
                                   border: Border.all(
@@ -261,11 +294,11 @@ class _AuthScreenState extends State<AuthScreen> {
                                         style: TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: selected
-                                              ? FontWeight.bold
+                                              ? FontWeight.w800
                                               : FontWeight.w500,
                                           color: selected
                                               ? t.primary
-                                              : Colors.black87,
+                                              : theme.inkColor,
                                         ),
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -281,7 +314,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     ],
                     _softInput(
                       controller: _emailCtrl,
-                      label: 'Emel',
+                      label: l.tr('Emel', 'Email'),
                       icon: Icons.email_outlined,
                       theme: theme,
                       keyboardType: TextInputType.emailAddress,
@@ -289,7 +322,8 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 12),
                     _softInput(
                       controller: _passCtrl,
-                      label: 'Kata Laluan (min 6 aksara)',
+                      label: l.tr('Kata Laluan (min 6 aksara)',
+                          'Password (min 6 chars)'),
                       icon: Icons.lock_outline_rounded,
                       theme: theme,
                       obscureText: true,
@@ -331,7 +365,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 _isRegisterMode ? l.registerAndLogin : l.login,
                                 style: const TextStyle(
                                   fontSize: 15,
-                                  fontWeight: FontWeight.bold,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
                       ),
@@ -350,7 +384,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         _isRegisterMode ? l.alreadyAccount : l.newUser,
                         style: TextStyle(
                           color: theme.primary,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
@@ -378,8 +412,10 @@ class _AuthScreenState extends State<AuthScreen> {
           label,
           style: TextStyle(
             fontSize: 11.5,
-            fontWeight: active ? FontWeight.bold : FontWeight.w500,
-            color: active ? theme.primary : Colors.grey.shade600,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+            color: active
+                ? theme.primary
+                : theme.inkColor.withValues(alpha: 0.7),
           ),
         ),
       ),
@@ -398,6 +434,10 @@ class _AuthScreenState extends State<AuthScreen> {
       controller: controller,
       keyboardType: keyboardType,
       obscureText: obscureText,
+      style: TextStyle(
+        fontWeight: FontWeight.w600,
+        color: theme.inkColor,
+      ),
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon, color: theme.primary, size: 20),

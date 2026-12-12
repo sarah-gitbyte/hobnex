@@ -27,7 +27,7 @@ class HobnexRootApp extends StatefulWidget {
 
 class _HobnexRootAppState extends State<HobnexRootApp> {
   AppUser? _currentUser;
-  String _themeKey = 'floral_pink'; // Lalai ditukar daripada natural_sage
+  String _themeKey = 'floral_pink';
   String _locale = 'ms';
   bool _loading = true;
 
@@ -90,18 +90,10 @@ class _HobnexRootAppState extends State<HobnexRootApp> {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'HobNex',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: themeSpec.primary,
-          primary: themeSpec.primary,
-          secondary: themeSpec.secondary,
-          surface: Colors.white,
-        ),
-        scaffoldBackgroundColor: Colors.white,
-        useMaterial3: true,
-      ),
+      theme: themeSpec.toThemeData(),
       home: _loading
           ? Scaffold(
+              backgroundColor: themeSpec.surfaceTint,
               body: Center(
                 child: CircularProgressIndicator(color: themeSpec.primary),
               ),

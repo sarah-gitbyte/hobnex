@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image_picker/image_picker.dart';
 import '../database/hobnex_firebase_service.dart';
 import '../models/hobnex_models.dart';
@@ -41,9 +43,9 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
   // Input Jana Hobi
   String _selectedHobbyTheme =
       HobnexAgentService.twelveHobbyThemes.first['name']!;
-  late TextEditingController _budgetCtrl;
-  late TextEditingController _minutesCtrl;
-  final _resourcesCtrl = TextEditingController(text: 'Kertas warna, pensel');
+  final TextEditingController _budgetCtrl = TextEditingController();
+  final TextEditingController _minutesCtrl = TextEditingController();
+  final TextEditingController _resourcesCtrl = TextEditingController();
   GeneratedHobbyResult? _latestGenerated;
   String? _latestNextHobbyHint;
 
@@ -62,15 +64,11 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
   late TextEditingController _profileAgeCtrl;
   late String _selectedThemeKey;
 
+  AppLocalizations get l10n => widget.localizations;
+
   @override
   void initState() {
     super.initState();
-    _budgetCtrl = TextEditingController(
-      text: widget.user.defaultBudget.toStringAsFixed(0),
-    );
-    _minutesCtrl = TextEditingController(
-      text: widget.user.defaultMinutes.toString(),
-    );
     _profileNameCtrl = TextEditingController(text: widget.user.name);
     _profileAgeCtrl = TextEditingController(text: widget.user.age.toString());
     _selectedThemeKey = HobnexThemes.all.containsKey(widget.user.themeKey)
@@ -79,24 +77,117 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
     _loadAllData();
   }
 
+  @override
+  void dispose() {
+    _budgetCtrl.dispose();
+    _minutesCtrl.dispose();
+    _resourcesCtrl.dispose();
+    _profileNameCtrl.dispose();
+    _profileAgeCtrl.dispose();
+    super.dispose();
+  }
+
+  Widget _buildHobnexLogoBadge(
+    HobnexThemeSpec theme, {
+    double size = 48,
+    double padding = 4,
+  }) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        shape: BoxShape.circle,
+        border: Border.all(color: theme.cardTint, width: 2),
+        boxShadow: [
+          BoxShadow(
+            color: theme.primary.withValues(alpha: 0.16),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: EdgeInsets.all(padding),
+        child: Image.asset(
+          'assets/images/hobnex_logo.png',
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => Icon(
+            theme.icon,
+            color: theme.primary,
+            size: size * 0.52,
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<MiniChallengeModel> _mapRawChallengesToModels({
+    required String planId,
+    required String hobbyTitle,
+    required int fallbackMinutes,
+    required List<Map<String, dynamic>> rawChallenges,
+  }) {
+    final sourceList = rawChallenges.isNotEmpty
+        ? rawChallenges
+        : HobnexAgentService.generateThreeTierChallenges(
+            hobbyTitle: hobbyTitle,
+            baseMinutes: fallbackMinutes,
+            locale: widget.locale,
+          );
+
+    return List.generate(sourceList.length, (index) {
+      final item = sourceList[index];
+      final rawLvl =
+          (item['difficulty_level']?.toString().toLowerCase().trim() ?? 'low');
+      final normalizedLvl =
+          (rawLvl == 'low' || rawLvl == 'mid' || rawLvl == 'high')
+              ? rawLvl
+              : (index < 2 ? 'low' : (index < 4 ? 'mid' : 'high'));
+
+      return MiniChallengeModel(
+        id: '${planId}_ch_$index',
+        planId: planId,
+        difficultyLevel: normalizedLvl,
+        title: item['title']?.toString() ??
+            l10n.tr('Cabaran Kreatif ${index + 1}',
+                'Creative Challenge ${index + 1}'),
+        instruction: item['instruction']?.toString() ??
+            l10n.tr('Laksanakan langkah kreativiti untuk $hobbyTitle.',
+                'Complete the creative step for $hobbyTitle.'),
+        estimatedMinutes:
+            int.tryParse(item['estimated_minutes']?.toString() ?? '') ??
+                fallbackMinutes,
+        isCompleted: false,
+      );
+    });
+  }
+
   Future<void> _loadAllData() async {
-    List<TrialPlanModel> plans = [];
-    List<MiniChallengeModel> challenges = [];
+    List<TrialPlanModel> remotePlans = [];
+    List<MiniChallengeModel> remoteChallenges = [];
     List<FeedPostModel> feed = [];
     Map<String, dynamic>? stats;
 
     try {
-      plans = await db.getUserPlans(widget.user.uid);
+      remotePlans = await db.getUserPlans(widget.user.uid);
     } catch (_) {}
 
+    final mergedPlans = <TrialPlanModel>[
+      ..._plans.where(
+          (localP) => !remotePlans.any((remoteP) => remoteP.id == localP.id)),
+      ...remotePlans,
+    ];
+
     String? activeId = _activePlanId;
-    if (activeId == null && plans.isNotEmpty) {
-      activeId = plans.first.id;
+    if (activeId == null && mergedPlans.isNotEmpty) {
+      activeId = mergedPlans.first.id;
     }
 
     if (activeId != null) {
       try {
-        challenges = await db.getChallengesForPlan(activeId);
+        remoteChallenges = await db.getChallengesForPlan(activeId);
       } catch (_) {}
     }
 
@@ -110,9 +201,32 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
 
     if (!mounted) return;
     setState(() {
-      _plans = plans;
-      _activePlanId = activeId;
-      _challenges = challenges;
+      if (mergedPlans.isNotEmpty) {
+        _plans = mergedPlans;
+      }
+      _activePlanId = activeId ?? _activePlanId;
+
+      if (remoteChallenges.isNotEmpty) {
+        _challenges = remoteChallenges;
+      } else if (_activePlanId != null) {
+        final existingForActive =
+            _challenges.where((c) => c.planId == _activePlanId).toList();
+        if (existingForActive.isNotEmpty) {
+          _challenges = existingForActive;
+        } else if (_plans.isNotEmpty) {
+          final currentPlan = _plans.firstWhere(
+            (p) => p.id == _activePlanId,
+            orElse: () => _plans.first,
+          );
+          _challenges = _mapRawChallengesToModels(
+            planId: currentPlan.id,
+            hobbyTitle: currentPlan.hobbyTitle,
+            fallbackMinutes: 25,
+            rawChallenges: const [],
+          );
+        }
+      }
+
       _feedPosts = feed;
       _analytics = stats;
     });
@@ -136,6 +250,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         freeMinutes: minutes,
         availableResources: resources,
         pastFeedbackHistory: pastFeedback,
+        locale: widget.locale,
       );
 
       final challengesToSave = result.customChallenges.isNotEmpty
@@ -143,27 +258,70 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           : HobnexAgentService.generateThreeTierChallenges(
               hobbyTitle: result.hobbyTitle,
               baseMinutes: minutes,
+              locale: widget.locale,
             );
 
-      final planId = await db.saveGeneratedPlanWithChallenges(
-        uid: widget.user.uid,
-        generated: result,
+      String planId = 'local_plan_${DateTime.now().millisecondsSinceEpoch}';
+      try {
+        final savedId = await db.saveGeneratedPlanWithChallenges(
+          uid: widget.user.uid,
+          generated: result,
+          budgetUsed: budget,
+          availableResources: resources,
+          challenges: challengesToSave,
+        );
+        if (savedId.isNotEmpty) {
+          planId = savedId;
+        }
+      } catch (e) {
+        debugPrint('⚠️ Simpan pelan dalam memori tempatan: $e');
+      }
+
+      final newPlan = TrialPlanModel(
+        id: planId,
+        userId: widget.user.uid,
+        themeName: result.themeName,
+        hobbyTitle: result.hobbyTitle,
+        description: result.description,
+        materialsText: result.requiredMaterials.join(', '),
+        difficultyLabel: result.difficultyLevel,
+        estimatedMinutes: result.estimatedMinutes,
         budgetUsed: budget,
         availableResources: resources,
-        challenges: challengesToSave,
+        status: 'active',
+        createdAt: DateTime.now().toIso8601String(),
+      );
+
+      final immediateChallenges = _mapRawChallengesToModels(
+        planId: planId,
+        hobbyTitle: result.hobbyTitle,
+        fallbackMinutes: minutes,
+        rawChallenges: challengesToSave,
       );
 
       if (!mounted) return;
       setState(() {
         _latestGenerated = result;
         _activePlanId = planId;
+        _plans = [
+          newPlan,
+          ..._plans.where((p) => p.id != planId),
+        ];
+        _challenges = immediateChallenges;
+        _selectedTier = 'low';
       });
+
       await _loadAllData();
       onModalRefresh?.call();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal menjana atau menyimpan cabaran: $e')),
+        SnackBar(
+          content: Text(
+            l10n.tr('Gagal menjana atau menyimpan cabaran: $e',
+                'Failed to generate or save challenges: $e'),
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -178,7 +336,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: theme.surfaceTint,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
       ),
@@ -190,13 +348,13 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           expand: false,
           builder: (_, scrollCtrl) => Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: theme.surfaceTint,
               borderRadius:
                   const BorderRadius.vertical(top: Radius.circular(32)),
               image: DecorationImage(
                 image: AssetImage(theme.backgroundImage),
                 fit: BoxFit.cover,
-                opacity: 0.14,
+                opacity: 0.22,
                 onError: (_, __) {},
               ),
             ),
@@ -222,27 +380,26 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                 const SizedBox(height: 16),
                 Row(
                   children: [
-                    CircleAvatar(
-                      backgroundColor: theme.cardTint,
-                      child: Icon(Icons.auto_awesome, color: theme.primary),
-                    ),
+                    _buildHobnexLogoBadge(theme, size: 44, padding: 4),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.localizations.generateTab,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
+                            l10n.generateTab,
+                            style: theme.headingStyle(
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800,
+                              color: theme.inkColor,
                             ),
                           ),
                           Text(
-                            widget.localizations.chooseOneTheme,
+                            l10n.chooseOneTheme,
                             style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey.shade600,
+                              fontSize: 12.5,
+                              letterSpacing: 0.15,
+                              color: theme.inkColor.withValues(alpha: 0.7),
                             ),
                           ),
                         ],
@@ -250,13 +407,13 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                     ),
                     IconButton(
                       onPressed: () => Navigator.pop(ctx),
-                      icon: const Icon(Icons.close_rounded),
+                      icon: Icon(Icons.close_rounded, color: theme.inkColor),
                     ),
                   ],
                 ),
                 const SizedBox(height: 16),
 
-                // 1. 12 Tema Hobi (Box Scrollable Lembut)
+                // 1. 12 Tema Hobi
                 Container(
                   height: 200,
                   decoration: BoxDecoration(
@@ -275,13 +432,16 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                       separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (_, idx) {
                         final item = HobnexAgentService.twelveHobbyThemes[idx];
-                        final name = item['name']!;
+                        final baseName = item['name']!;
+                        final displayName = l10n.isEnglish
+                            ? (item['en'] ?? baseName)
+                            : baseName;
                         final icon = item['icon']!;
-                        final selected = _selectedHobbyTheme == name;
+                        final selected = _selectedHobbyTheme == baseName;
 
                         return InkWell(
                           onTap: () {
-                            setState(() => _selectedHobbyTheme = name);
+                            setState(() => _selectedHobbyTheme = baseName);
                             setModalState(() {});
                           },
                           borderRadius: BorderRadius.circular(18),
@@ -293,7 +453,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                             decoration: BoxDecoration(
                               color: selected
                                   ? theme.primary
-                                  : theme.cardTint.withValues(alpha: 0.55),
+                                  : theme.cardTint.withValues(alpha: 0.65),
                               borderRadius: BorderRadius.circular(18),
                             ),
                             child: Row(
@@ -303,13 +463,14 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Text(
-                                    name,
+                                    displayName,
                                     style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.2,
                                       color: selected
                                           ? Colors.white
-                                          : Colors.black87,
+                                          : theme.inkColor,
                                     ),
                                   ),
                                 ),
@@ -331,9 +492,13 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
 
                 // 2. Input Bajet & Masa
                 Text(
-                  widget.localizations.enterBudgetTimeResources,
-                  style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.bold),
+                  l10n.enterBudgetTimeResources,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                    color: theme.inkColor,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -341,7 +506,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                     Expanded(
                       child: _softTextField(
                         controller: _budgetCtrl,
-                        label: widget.localizations.budget,
+                        label: l10n.budget,
                         theme: theme,
                         keyboardType: TextInputType.number,
                       ),
@@ -350,7 +515,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                     Expanded(
                       child: _softTextField(
                         controller: _minutesCtrl,
-                        label: widget.localizations.freeTime,
+                        label: l10n.freeTime,
                         theme: theme,
                         keyboardType: TextInputType.number,
                       ),
@@ -360,12 +525,12 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                 const SizedBox(height: 10),
                 _softTextField(
                   controller: _resourcesCtrl,
-                  label: 'Sumber Sedia Ada (cth: kertas warna, pensel)',
+                  label: l10n.tr('Sumber Sedia Ada', 'Available Resources'),
                   theme: theme,
                 ),
                 const SizedBox(height: 16),
 
-                // Butang Jana AI (Kapsul)
+                // Butang Jana AI
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -391,10 +556,14 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                         : const Icon(Icons.auto_awesome),
                     label: Text(
                       _isGeneratingAI
-                          ? 'Ejen AI sedang berfikir...'
-                          : widget.localizations.generate,
+                          ? l10n.tr('Ejen AI sedang berfikir...',
+                              'AI Agent is thinking...')
+                          : l10n.generate,
                       style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.bold),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
+                      ),
                     ),
                   ),
                 ),
@@ -405,34 +574,49 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: theme.cardTint.withValues(alpha: 0.7),
+                      color: Colors.white.withValues(alpha: 0.94),
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(
-                          color: theme.primary.withValues(alpha: 0.3)),
+                          color: theme.primary.withValues(alpha: 0.35)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${widget.localizations.suitableHobby}: ${_latestGenerated!.hobbyTitle}',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                          '${l10n.suitableHobby}: ${_latestGenerated!.hobbyTitle}',
+                          style: theme.headingStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
                             color: theme.primary,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(_latestGenerated!.description),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         Text(
-                          'Bahan: ${_latestGenerated!.requiredMaterials.join(", ")}',
-                          style: const TextStyle(fontSize: 13),
+                          _latestGenerated!.description,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            height: 1.45,
+                            letterSpacing: 0.15,
+                            color: theme.inkColor,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '${l10n.materials}: ${_latestGenerated!.requiredMaterials.join(", ")}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: theme.inkColor,
+                          ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Tahap: ${_latestGenerated!.difficultyLevel} • ${_latestGenerated!.estimatedMinutes} minit',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w600, fontSize: 13),
+                          '${l10n.difficulty}: ${_latestGenerated!.difficultyLevel} • ${_latestGenerated!.estimatedMinutes} ${l10n.tr('minit', 'mins')}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: theme.inkColor,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         SizedBox(
@@ -444,11 +628,17 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                             ),
                             onPressed: () {
                               Navigator.pop(ctx);
-                              setState(
-                                  () => _tabIndex = 1); // Ke Mini Challenge
+                              setState(() => _tabIndex = 1);
                             },
                             icon: const Icon(Icons.flag_rounded, size: 18),
-                            label: const Text('Mula Mini Challenges'),
+                            label: Text(
+                              l10n.tr('Mula Mini Challenges',
+                                  'Start Mini Challenges'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -463,7 +653,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
     );
   }
 
-  // --- SHEET SELESAI CABARAN + UPLOAD GAMBAR + MOOD FEEDBACK ---
+  // --- SHEET SELESAI CABARAN + UPLOAD GAMBAR (GALERI, FAIL & KAMERA) ---
   Future<void> _openCompleteAndFeedbackSheet(
     MiniChallengeModel challenge,
     TrialPlanModel activePlan,
@@ -474,7 +664,128 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
     XFile? pickedPhoto;
     Uint8List? previewBytes;
     bool isUploading = false;
+    String? uploadStatus;
     final noteCtrl = TextEditingController(text: challenge.feedbackNote ?? '');
+
+    Future<Uint8List?> compressImageBytes(Uint8List rawBytes) async {
+      try {
+        final compressed = await FlutterImageCompress.compressWithList(
+          rawBytes,
+          minWidth: 420,
+          minHeight: 420,
+          quality: 25,
+          format: CompressFormat.jpeg,
+        );
+        return compressed.isNotEmpty ? compressed : rawBytes;
+      } catch (_) {
+        return rawBytes;
+      }
+    }
+
+    Future<void> pickFromGalleryOrFile(StateSetter setSheet) async {
+      try {
+        setSheet(() => uploadStatus =
+            l10n.tr('Membuka galeri...', 'Opening gallery...'));
+        Uint8List? rawBytes;
+        String fileName = 'hobby_${DateTime.now().millisecondsSinceEpoch}.jpg';
+
+        final XFile? file = await picker.pickImage(
+          source: ImageSource.gallery,
+          imageQuality: 25,
+          maxWidth: 420,
+        );
+        if (file != null) {
+          rawBytes = await file.readAsBytes();
+          fileName = file.name;
+        }
+
+        if (rawBytes == null || rawBytes.isEmpty) {
+          setSheet(() => uploadStatus = l10n.tr(
+              'Membuka pemilih fail imej...', 'Opening image file picker...'));
+          final picked = await FilePicker.pickFiles(
+            type: FileType.image,
+            compressionQuality: 25,
+          );
+          if (picked.isNotEmpty) {
+            final pf = picked.first;
+            fileName = pf.name;
+            rawBytes = await pf.readAsBytes();
+          }
+        }
+
+        if (rawBytes == null || rawBytes.isEmpty) {
+          setSheet(() => uploadStatus =
+              l10n.tr('Tiada gambar dipilih.', 'No image selected.'));
+          return;
+        }
+
+        final compressed = await compressImageBytes(rawBytes);
+        if (compressed == null || compressed.isEmpty) {
+          setSheet(() => uploadStatus = l10n.tr(
+              'Gagal memampatkan gambar.', 'Failed to compress image.'));
+          return;
+        }
+
+        setSheet(() {
+          previewBytes = compressed;
+          pickedPhoto = XFile.fromData(
+            compressed,
+            name: fileName,
+            mimeType: 'image/jpeg',
+          );
+          uploadStatus = l10n.tr(
+              'Gambar sedia (${(compressed.length / 1024).toStringAsFixed(0)} KB)',
+              'Image ready (${(compressed.length / 1024).toStringAsFixed(0)} KB)');
+        });
+      } catch (e) {
+        setSheet(() => uploadStatus =
+            l10n.tr('Ralat pilih gambar: $e', 'Image selection error: $e'));
+      }
+    }
+
+    Future<void> pickFromCamera(StateSetter setSheet) async {
+      try {
+        setSheet(() =>
+            uploadStatus = l10n.tr('Membuka kamera...', 'Opening camera...'));
+        final XFile? file = await picker.pickImage(
+          source: ImageSource.camera,
+          imageQuality: 25,
+          maxWidth: 420,
+        );
+        if (file == null) {
+          setSheet(() => uploadStatus = l10n.tr(
+              'Pengambilan kamera dibatalkan.', 'Camera capture cancelled.'));
+          return;
+        }
+        final rawBytes = await file.readAsBytes();
+        if (rawBytes.isEmpty) {
+          setSheet(() => uploadStatus =
+              l10n.tr('Gambar kamera kosong.', 'Camera image is empty.'));
+          return;
+        }
+        final compressed = await compressImageBytes(rawBytes);
+        if (compressed == null || compressed.isEmpty) {
+          setSheet(() => uploadStatus = l10n.tr(
+              'Gagal memampatkan gambar kamera.',
+              'Failed to compress camera image.'));
+          return;
+        }
+        setSheet(() {
+          previewBytes = compressed;
+          pickedPhoto = XFile.fromData(
+            compressed,
+            name: file.name,
+            mimeType: 'image/jpeg',
+          );
+          uploadStatus = l10n.tr(
+              'Gambar kamera sedia (${(compressed.length / 1024).toStringAsFixed(0)} KB)',
+              'Camera image ready (${(compressed.length / 1024).toStringAsFixed(0)} KB)');
+        });
+      } catch (e) {
+        setSheet(() =>
+            uploadStatus = l10n.tr('Ralat kamera: $e', 'Camera error: $e'));
+      }
+    }
 
     await showModalBottomSheet(
       context: context,
@@ -497,15 +808,27 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Selesai & Maklum Balas: ${challenge.title}',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
+                  l10n.tr('Selesaikan Cabaran', 'Complete Challenge'),
+                  style: theme.headingStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
                     color: theme.primary,
                   ),
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  challenge.title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
+                    color: theme.inkColor,
+                  ),
+                ),
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     FilledButton.tonalIcon(
                       style: FilledButton.styleFrom(
@@ -515,57 +838,71 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                       ),
                       onPressed: isUploading
                           ? null
-                          : () async {
-                              final XFile? file = await picker.pickImage(
-                                source: ImageSource.gallery,
-                                imageQuality: 45,
-                                maxWidth: 800,
-                              );
-                              if (file != null) {
-                                final bytes = await file.readAsBytes();
-                                setSheet(() {
-                                  pickedPhoto = file;
-                                  previewBytes = bytes;
-                                });
-                              }
-                            },
-                      icon: const Icon(Icons.photo_camera_rounded),
-                      label: const Text('Upload Gambar Hasil'),
-                    ),
-                    const SizedBox(width: 10),
-                    if (previewBytes != null)
-                      const Expanded(
-                        child: Text(
-                          'Gambar sedia dimuat naik',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12),
-                        ),
+                          : () => pickFromGalleryOrFile(setSheet),
+                      icon: const Icon(Icons.photo_library_rounded, size: 18),
+                      label: Text(
+                        l10n.tr('Galeri', 'Gallery'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
+                    ),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: theme.cardTint,
+                        foregroundColor: theme.primary,
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed:
+                          isUploading ? null : () => pickFromCamera(setSheet),
+                      icon: const Icon(Icons.photo_camera_rounded, size: 18),
+                      label: Text(
+                        l10n.tr('Kamera', 'Camera'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
                   ],
                 ),
+                if (uploadStatus != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    uploadStatus!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: theme.primary,
+                    ),
+                  ),
+                ],
                 if (previewBytes != null) ...[
                   const SizedBox(height: 10),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(18),
                     child: Image.memory(
                       previewBytes!,
-                      height: 150,
+                      height: 165,
                       width: double.infinity,
                       fit: BoxFit.cover,
                     ),
                   ),
                 ],
                 const SizedBox(height: 14),
-                const Text(
-                  '1. Tahap keseronokan anda (1 - 5):',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                Text(
+                  l10n.tr('1. Tahap keseronokan anda (1 - 5):',
+                      '1. Your enjoyment rating (1 - 5):'),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                    color: theme.inkColor,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
                   children: [1, 2, 3, 4, 5].map((s) {
                     return ChoiceChip(
-                      label: Text('$s ⭐'),
+                      label: Text(
+                        '$s ⭐',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                       selected: rating == s,
                       selectedColor: theme.cardTint,
                       onSelected: (_) => setSheet(() => rating = s),
@@ -576,16 +913,23 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                 DropdownButtonFormField<String>(
                   initialValue: mood,
                   decoration: InputDecoration(
-                    labelText: '2. Maklum balas pengalaman anda',
+                    labelText: l10n.tr('2. Maklum balas pengalaman anda',
+                        '2. Your experience feedback'),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(18),
                     ),
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 'Seronok', child: Text('Seronok')),
-                    DropdownMenuItem(value: 'Biasa', child: Text('Biasa')),
-                    DropdownMenuItem(value: 'Sukar', child: Text('Sukar')),
-                    DropdownMenuItem(value: 'Bosan', child: Text('Bosan')),
+                  items: [
+                    DropdownMenuItem(
+                        value: 'Seronok',
+                        child: Text(l10n.tr('Seronok', 'Fun'))),
+                    DropdownMenuItem(
+                        value: 'Biasa', child: Text(l10n.tr('Biasa', 'Okay'))),
+                    DropdownMenuItem(
+                        value: 'Sukar', child: Text(l10n.tr('Sukar', 'Hard'))),
+                    DropdownMenuItem(
+                        value: 'Bosan',
+                        child: Text(l10n.tr('Bosan', 'Boring'))),
                   ],
                   onChanged: (v) => setSheet(() => mood = v ?? 'Seronok'),
                 ),
@@ -593,7 +937,8 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                 TextField(
                   controller: noteCtrl,
                   decoration: InputDecoration(
-                    labelText: '3. Komen ringkas untuk Feed',
+                    labelText: l10n.tr('3. Komen ringkas untuk Feed',
+                        '3. Short comment for Feed'),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(18),
                     ),
@@ -612,40 +957,50 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                         ? null
                         : () async {
                             setSheet(() => isUploading = true);
-                            final nextHint = HobnexAgentService
-                                .suggestNextHobbyAfterFeedback(
-                              currentHobby: activePlan.hobbyTitle,
-                              currentTheme: activePlan.themeName,
-                              enjoymentRating: rating,
-                              mood: mood,
-                              defaultNext:
-                                  _latestGenerated?.nextHobbySuggestion ??
-                                      'Eksplorasi Tema Baharu',
-                            );
+                            try {
+                              final nextHint = HobnexAgentService
+                                  .suggestNextHobbyAfterFeedback(
+                                currentHobby: activePlan.hobbyTitle,
+                                currentTheme: activePlan.themeName,
+                                enjoymentRating: rating,
+                                mood: mood,
+                                defaultNext:
+                                    _latestGenerated?.nextHobbySuggestion ??
+                                        l10n.tr('Eksplorasi Tema Baharu',
+                                            'Explore New Theme'),
+                                locale: widget.locale,
+                              );
 
-                            await db.completeChallengeAndPublishFeed(
-                              challengeId: challenge.id,
-                              uid: widget.user.uid,
-                              userName: widget.user.name,
-                              hobbyTitle: activePlan.hobbyTitle,
-                              challengeTitle: challenge.title,
-                              difficultyLevel: challenge.difficultyLevel,
-                              photoFile: pickedPhoto,
-                              enjoymentRating: rating,
-                              feedbackMood: mood,
-                              feedbackNote: noteCtrl.text.trim(),
-                              nextSuggestion: nextHint,
-                            );
+                              await db.completeChallengeAndPublishFeed(
+                                challengeId: challenge.id,
+                                uid: widget.user.uid,
+                                userName: widget.user.name,
+                                hobbyTitle: activePlan.hobbyTitle,
+                                challengeTitle: challenge.title,
+                                difficultyLevel: challenge.difficultyLevel,
+                                photoFile: pickedPhoto,
+                                enjoymentRating: rating,
+                                feedbackMood: mood,
+                                feedbackNote: noteCtrl.text.trim(),
+                                nextSuggestion: nextHint,
+                              );
 
-                            if (!mounted) return;
-                            setState(() {
-                              _latestNextHobbyHint = nextHint;
-                              if (pickedPhoto != null) {
-                                _tabIndex = 0; // Terus ke Feed
-                              }
-                            });
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            await _loadAllData();
+                              if (!mounted) return;
+                              setState(() {
+                                _latestNextHobbyHint = nextHint;
+                                if (pickedPhoto != null) {
+                                  _tabIndex = 0;
+                                }
+                              });
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              await _loadAllData();
+                            } catch (e) {
+                              setSheet(() {
+                                isUploading = false;
+                                uploadStatus = l10n.tr(
+                                    'Ralat simpan: $e', 'Save error: $e');
+                              });
+                            }
                           },
                     icon: isUploading
                         ? const SizedBox(
@@ -659,8 +1014,12 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                         : const Icon(Icons.check_circle_rounded),
                     label: Text(
                       isUploading
-                          ? 'Menyimpan ke Firebase...'
-                          : 'Simpan & Kongsi ke Feed',
+                          ? l10n.tr('Menyimpan...', 'Saving...')
+                          : l10n.saveShare,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
+                      ),
                     ),
                   ),
                 ),
@@ -668,7 +1027,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             ),
           ),
         ),
-      ),
+      )
     );
   }
 
@@ -678,21 +1037,21 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
 
     final screens = [
       _buildFeedTab(theme), // 0: FEED
-      _buildChallengesTab(theme), // 1: MINI CHALLENGE (Ikon Bendera)
-      _buildAnalyticsTab(theme), // 2: PROGRESS (Analytic Dashboard)
+      _buildChallengesTab(theme), // 1: MINI CHALLENGE
+      _buildAnalyticsTab(theme), // 2: PROGRESS
       _buildSettingsTab(theme), // 3: PROFILE
     ];
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: theme.surfaceTint,
       extendBody: true,
       body: Container(
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: theme.surfaceTint,
           image: DecorationImage(
             image: AssetImage(theme.backgroundImage),
             fit: BoxFit.cover,
-            opacity: 0.16,
+            opacity: 0.24,
             onError: (_, __) {},
           ),
         ),
@@ -701,8 +1060,6 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           child: screens[_tabIndex],
         ),
       ),
-
-      // BUTANG '+' DI TENGAH UNTUK TAMBAH / CUBA HOBI
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openAddHobbyModal(theme),
         backgroundColor: theme.primary,
@@ -712,8 +1069,6 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         child: const Icon(Icons.add_rounded, size: 32),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-
-      // BOTTOM NAVIGATION BAR GAYA RUJUKAN
       bottomNavigationBar: BottomAppBar(
         shape: const CircularNotchedRectangle(),
         notchMargin: 8.0,
@@ -726,26 +1081,26 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             children: [
               _buildNavDestination(
                 icon: Icons.explore_rounded,
-                label: widget.localizations.feedTab, // FEED
+                label: l10n.feedTab,
                 index: 0,
                 theme: theme,
               ),
               _buildNavDestination(
                 icon: Icons.flag_rounded,
-                label: widget.localizations.challengesTab, // MINI CHALLENGE
+                label: l10n.challengesTab,
                 index: 1,
                 theme: theme,
               ),
-              const SizedBox(width: 44), // Ruang butang '+'
+              const SizedBox(width: 44),
               _buildNavDestination(
                 icon: Icons.show_chart_rounded,
-                label: 'Progress', // ANALYTIC DASHBOARD
+                label: l10n.tr('Progress', 'Progress'),
                 index: 2,
                 theme: theme,
               ),
               _buildNavDestination(
                 icon: Icons.person_outline_rounded,
-                label: 'Profile', // PROFILE
+                label: l10n.tr('Profil', 'Profile'),
                 index: 3,
                 theme: theme,
               ),
@@ -778,8 +1133,9 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             Text(
               label,
               style: TextStyle(
-                fontSize: 11,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
+                fontSize: 11.5,
+                letterSpacing: 0.2,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
                 color: color,
               ),
             ),
@@ -790,7 +1146,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
   }
 
   // =========================================================================
-  // TAB 0: FEED (GAYA SKRIN KIRI DALAM RUJUKAN)
+  // TAB 0: FEED
   // =========================================================================
   Widget _buildFeedTab(HobnexThemeSpec theme) {
     return RefreshIndicator(
@@ -798,27 +1154,29 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 100),
         children: [
-          // Header Sapaan (Gaya "Good morning, Millie!")
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
+              _buildHobnexLogoBadge(theme, size: 50, padding: 4),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Hai,',
+                    Text(
+                      '${l10n.hello},',
                       style: TextStyle(
-                        fontSize: 22,
+                        fontSize: 18,
                         fontWeight: FontWeight.w600,
-                        color: Colors.black87,
+                        letterSpacing: 0.2,
+                        color: theme.inkColor,
                       ),
                     ),
                     Text(
                       '${widget.user.name}!',
-                      style: TextStyle(
+                      style: theme.headingStyle(
                         fontSize: 25,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w900,
                         color: theme.primary,
                       ),
                       overflow: TextOverflow.ellipsis,
@@ -830,7 +1188,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: theme.cardTint.withValues(alpha: 0.7),
+                  color: theme.cardTint.withValues(alpha: 0.8),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Row(
@@ -841,7 +1199,8 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                       theme.label,
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.2,
                         color: theme.primary,
                       ),
                     ),
@@ -850,14 +1209,18 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           Text(
-            'Jom teroka kreativiti hari ini ✨',
-            style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+            l10n.tr('Jom teroka kreativiti hari ini ✨',
+                'Let\'s explore creativity today ✨'),
+            style: TextStyle(
+              fontSize: 13.5,
+              letterSpacing: 0.15,
+              color: theme.inkColor.withValues(alpha: 0.72),
+            ),
           ),
           const SizedBox(height: 18),
 
-          // Kad Gradient Besar (Gaya Kad Pink Utama dalam Rujukan)
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -886,22 +1249,26 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                         style: TextStyle(
                           color: Colors.white70,
                           fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.3,
                         ),
                       ),
                       const SizedBox(height: 4),
-                      const Text(
-                        'Cuba hobi baharu dengan AI!',
-                        style: TextStyle(
+                      Text(
+                        l10n.tr('Cuba hobi baharu dengan AI!',
+                            'Try a new hobby with AI!'),
+                        style: theme.headingStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
                           color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
                         ),
                       ),
                       const SizedBox(height: 6),
-                      const Text(
-                        'Ikut bajet, masa & barang di rumah.',
-                        style: TextStyle(color: Colors.white, fontSize: 12),
+                      Text(
+                        l10n.tr('Ikut bajet, masa & barang di rumah.',
+                            'Tailored to your budget, time & home items.'),
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 12.5),
                       ),
                       const SizedBox(height: 14),
                       ElevatedButton(
@@ -916,15 +1283,18 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                             vertical: 10,
                           ),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              'Cuba Hobi',
-                              style: TextStyle(fontWeight: FontWeight.bold),
+                              l10n.tr('Cuba Hobi', 'Try a Hobby'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.2,
+                              ),
                             ),
-                            SizedBox(width: 6),
-                            Icon(Icons.arrow_forward_rounded, size: 16),
+                            const SizedBox(width: 6),
+                            const Icon(Icons.arrow_forward_rounded, size: 16),
                           ],
                         ),
                       ),
@@ -945,21 +1315,24 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           ),
           const SizedBox(height: 22),
 
-          // Tajuk Feed Komuniti
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Community Feed',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              Text(
+                l10n.feedTitle,
+                style: theme.headingStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: theme.inkColor,
+                ),
               ),
               TextButton(
                 onPressed: () => setState(() => _tabIndex = 1),
                 child: Text(
-                  'Cabaran Saya',
+                  l10n.tr('Cabaran Saya', 'My Challenges'),
                   style: TextStyle(
                     color: theme.primary,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
@@ -971,13 +1344,16 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.9),
+                color: Colors.white.withValues(alpha: 0.92),
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: theme.cardTint),
               ),
-              child: const Text(
-                'Belum ada gambar di Feed. Selesaikan mini challenge dan muat naik gambar hasil anda!',
+              child: Text(
+                l10n.tr(
+                    'Belum ada gambar di Feed. Selesaikan mini challenge dan muat naik gambar hasil anda!',
+                    'No images in Feed yet. Complete a mini challenge and upload your result photo!'),
                 textAlign: TextAlign.center,
+                style: TextStyle(height: 1.4, color: theme.inkColor),
               ),
             )
           else
@@ -1005,7 +1381,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                                   ? post.userName[0].toUpperCase()
                                   : 'U',
                               style:
-                                  const TextStyle(fontWeight: FontWeight.bold),
+                                  const TextStyle(fontWeight: FontWeight.w800),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -1015,14 +1391,17 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                               children: [
                                 Text(
                                   '${post.userName} • ${post.hobbyTitle}',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.bold),
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: theme.inkColor,
+                                  ),
                                 ),
                                 Text(
                                   '${post.challengeTitle} (${post.difficultyLevel.toUpperCase()})',
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: Colors.grey.shade600,
+                                    color:
+                                        theme.inkColor.withValues(alpha: 0.65),
                                   ),
                                 ),
                               ],
@@ -1041,7 +1420,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                               '${post.enjoymentRating}/5 ⭐',
                               style: TextStyle(
                                 fontSize: 12,
-                                fontWeight: FontWeight.bold,
+                                fontWeight: FontWeight.w800,
                                 color: theme.primary,
                               ),
                             ),
@@ -1068,17 +1447,20 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Maklum balas: ${post.feedbackMood}${post.feedbackNote.isNotEmpty ? " - ${post.feedbackNote}" : ""}',
-                            style: const TextStyle(fontWeight: FontWeight.w500),
+                            '${l10n.tr('Maklum balas', 'Feedback')}: ${post.feedbackMood}${post.feedbackNote.isNotEmpty ? " - ${post.feedbackNote}" : ""}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: theme.inkColor,
+                            ),
                           ),
                           if (post.nextSuggestion.isNotEmpty) ...[
                             const SizedBox(height: 6),
                             Text(
-                              'Syor Seterusnya: ${post.nextSuggestion}',
+                              '${l10n.tr('Syor Seterusnya', 'Next Suggestion')}: ${post.nextSuggestion}',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: theme.primary,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ],
@@ -1095,9 +1477,37 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
   }
 
   // =========================================================================
-  // TAB 1: MINI CHALLENGE (GAYA SKRIN TENGAH "MY ROUTINE" DALAM RUJUKAN)
+  // TAB 1: MINI CHALLENGE
   // =========================================================================
   Widget _buildChallengesTab(HobnexThemeSpec theme) {
+    if ((_plans.isEmpty || _activePlanId == null) && _latestGenerated != null) {
+      final fallbackId = 'active_${DateTime.now().millisecondsSinceEpoch}';
+      final gen = _latestGenerated!;
+      _activePlanId = fallbackId;
+      _plans = [
+        TrialPlanModel(
+          id: fallbackId,
+          userId: widget.user.uid,
+          themeName: gen.themeName,
+          hobbyTitle: gen.hobbyTitle,
+          description: gen.description,
+          materialsText: gen.requiredMaterials.join(', '),
+          difficultyLabel: gen.difficultyLevel,
+          estimatedMinutes: gen.estimatedMinutes,
+          budgetUsed: gen.estimatedCost,
+          availableResources: gen.requiredMaterials.join(', '),
+          status: 'active',
+          createdAt: DateTime.now().toIso8601String(),
+        ),
+      ];
+      _challenges = _mapRawChallengesToModels(
+        planId: fallbackId,
+        hobbyTitle: gen.hobbyTitle,
+        fallbackMinutes: gen.estimatedMinutes,
+        rawChallenges: gen.customChallenges,
+      );
+    }
+
     if (_plans.isEmpty || _activePlanId == null) {
       return Center(
         child: Padding(
@@ -1108,8 +1518,12 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
               Icon(Icons.flag_rounded, size: 54, color: theme.primary),
               const SizedBox(height: 12),
               Text(
-                widget.localizations.noChallengesYet,
+                l10n.noChallengesYet,
                 textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: theme.inkColor,
+                ),
               ),
               const SizedBox(height: 16),
               FilledButton.icon(
@@ -1119,7 +1533,10 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                 ),
                 onPressed: () => _openAddHobbyModal(theme),
                 icon: const Icon(Icons.add_rounded),
-                label: const Text('Cuba Hobi Baharu'),
+                label: Text(
+                  l10n.tr('Cuba Hobi Baharu', 'Try New Hobby'),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           ),
@@ -1131,8 +1548,19 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
       (p) => p.id == _activePlanId,
       orElse: () => _plans.first,
     );
-    final tierChallenges =
-        _challenges.where((c) => c.difficultyLevel == _selectedTier).toList();
+
+    if (_challenges.isEmpty) {
+      _challenges = _mapRawChallengesToModels(
+        planId: activePlan.id,
+        hobbyTitle: activePlan.hobbyTitle,
+        fallbackMinutes: 25,
+        rawChallenges: _latestGenerated?.customChallenges ?? const [],
+      );
+    }
+
+    final tierChallenges = _challenges
+        .where((c) => c.difficultyLevel.toLowerCase().trim() == _selectedTier)
+        .toList();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 100),
@@ -1141,15 +1569,19 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           children: [
             Icon(Icons.flag_rounded, color: theme.primary, size: 28),
             const SizedBox(width: 8),
-            const Text(
+            Text(
               'Mini Challenges',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+              style: theme.headingStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w900,
+                color: theme.inkColor,
+              ),
             ),
           ],
         ),
         const SizedBox(height: 14),
 
-        // Dropdown Pelan Hobi Aktif (Bucu Bulat Lembut)
+        // Dropdown Pelan Hobi Aktif
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
           decoration: BoxDecoration(
@@ -1166,8 +1598,11 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                     (p) => DropdownMenuItem<String>(
                       value: p.id,
                       child: Text(
-                        '${p.hobbyTitle} (${p.themeName})',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                        '${p.hobbyTitle} (${HobnexAgentService.localizeThemeName(p.themeName, widget.locale)})',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: theme.inkColor,
+                        ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -1175,7 +1610,10 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                   .toList(),
               onChanged: (val) async {
                 if (val == null) return;
-                setState(() => _activePlanId = val);
+                setState(() {
+                  _activePlanId = val;
+                  _challenges = [];
+                });
                 await _loadAllData();
               },
             ),
@@ -1183,17 +1621,19 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         ),
         const SizedBox(height: 14),
 
-        // Penapis Kapsul (Low | Mid | High) — Gaya Tab "Morning | Night"
+        // Penapis Kapsul (Low | Mid | High)
         Container(
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
-            color: theme.cardTint.withValues(alpha: 0.45),
+            color: theme.cardTint.withValues(alpha: 0.65),
             borderRadius: BorderRadius.circular(30),
           ),
           child: Row(
             children: ['low', 'mid', 'high'].map((tier) {
               final active = _selectedTier == tier;
-              final label = tier[0].toUpperCase() + tier.substring(1);
+              final label = tier == 'low'
+                  ? l10n.low
+                  : (tier == 'mid' ? l10n.mid : l10n.high);
               return Expanded(
                 child: GestureDetector(
                   onTap: () => setState(() => _selectedTier = tier),
@@ -1216,9 +1656,11 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                           label,
                           style: TextStyle(
                             fontWeight:
-                                active ? FontWeight.bold : FontWeight.w500,
-                            color:
-                                active ? theme.primary : Colors.grey.shade700,
+                                active ? FontWeight.w800 : FontWeight.w600,
+                            letterSpacing: 0.2,
+                            color: active
+                                ? theme.primary
+                                : theme.inkColor.withValues(alpha: 0.7),
                           ),
                         ),
                       ],
@@ -1236,7 +1678,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             margin: const EdgeInsets.only(bottom: 12),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: theme.cardTint.withValues(alpha: 0.75),
+              color: theme.cardTint.withValues(alpha: 0.85),
               borderRadius: BorderRadius.circular(22),
             ),
             child: Row(
@@ -1247,13 +1689,17 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Cadangan Hobi Seterusnya',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                      Text(
+                        l10n.tr('Cadangan Hobi Seterusnya',
+                            'Next Hobby Suggestion'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: theme.inkColor,
+                        ),
                       ),
                       Text(
                         _latestNextHobbyHint!,
-                        style: const TextStyle(fontSize: 12.5),
+                        style: TextStyle(fontSize: 12.5, color: theme.inkColor),
                       ),
                     ],
                   ),
@@ -1262,135 +1708,168 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             ),
           ),
 
-        // Senarai Langkah Bernombor Pastel + Bulatan Semak
-        ...List.generate(tierChallenges.length, (idx) {
-          final ch = tierChallenges[idx];
-          final hasPhoto = ch.photoUrl != null && ch.photoUrl!.isNotEmpty;
-
-          return Container(
+        if (tierChallenges.isEmpty)
+          Container(
             margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.95),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: theme.cardTint, width: 1.2),
+              color: Colors.white.withValues(alpha: 0.92),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: theme.cardTint),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    // Bulatan Nombor Pastel
-                    CircleAvatar(
-                      radius: 16,
-                      backgroundColor: theme.cardTint,
-                      child: Text(
-                        '${idx + 1}',
-                        style: TextStyle(
-                          color: theme.primary,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            ch.title,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                            ),
-                          ),
-                          Text(
-                            'Anggaran masa: ${ch.estimatedMinutes} minit',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey.shade600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (ch.enjoymentRating != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
+            child: Text(
+              l10n.tr(
+                  'Tiada cabaran untuk tahap ini. Cuba tukar ke tahap Rendah, Sederhana atau Tinggi di atas.',
+                  'No challenges for this level. Try switching to Low, Medium, or High above.'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.inkColor),
+            ),
+          )
+        else
+          ...List.generate(tierChallenges.length, (idx) {
+            final ch = tierChallenges[idx];
+            final hasPhoto = ch.photoUrl != null && ch.photoUrl!.isNotEmpty;
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(15),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.95),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: theme.cardTint, width: 1.2),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 16,
+                        backgroundColor: theme.cardTint,
                         child: Text(
-                          '${ch.enjoymentRating}/5 ⭐',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          '${idx + 1}',
+                          style: TextStyle(
+                            color: theme.primary,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
-                    // Butang Semak Bulat (Buka Sheet Selesai + Gambar)
-                    GestureDetector(
-                      onTap: () =>
-                          _openCompleteAndFeedbackSheet(ch, activePlan, theme),
-                      child: Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: ch.isCompleted
-                              ? theme.primary
-                              : Colors.transparent,
-                          border: Border.all(
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              ch.title,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15.5,
+                                letterSpacing: 0.2,
+                                color: theme.inkColor,
+                              ),
+                            ),
+                            Text(
+                              '${l10n.estimatedTime}: ${ch.estimatedMinutes} ${l10n.tr('minit', 'mins')}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: theme.inkColor.withValues(alpha: 0.65),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (ch.enjoymentRating != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Text(
+                            '${ch.enjoymentRating}/5 ⭐',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: theme.inkColor,
+                            ),
+                          ),
+                        ),
+                      GestureDetector(
+                        onTap: () => _openCompleteAndFeedbackSheet(
+                            ch, activePlan, theme),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
                             color: ch.isCompleted
                                 ? theme.primary
-                                : Colors.grey.shade300,
-                            width: 2,
+                                : Colors.transparent,
+                            border: Border.all(
+                              color: ch.isCompleted
+                                  ? theme.primary
+                                  : Colors.grey.shade300,
+                              width: 2,
+                            ),
                           ),
+                          child: ch.isCompleted
+                              ? const Icon(Icons.check,
+                                  color: Colors.white, size: 18)
+                              : null,
                         ),
-                        child: ch.isCompleted
-                            ? const Icon(Icons.check,
-                                color: Colors.white, size: 18)
-                            : null,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    ch.instruction,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.4,
+                      letterSpacing: 0.15,
+                      color: theme.inkColor,
+                    ),
+                  ),
+                  if (hasPhoto) ...[
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.memory(
+                        base64Decode(ch.photoUrl!),
+                        height: 150,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                Text(ch.instruction, style: const TextStyle(fontSize: 13.5)),
-                if (hasPhoto) ...[
                   const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: Image.memory(
-                      base64Decode(ch.photoUrl!),
-                      height: 150,
-                      width: double.infinity,
-                      fit: BoxFit.cover,
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: theme.cardTint.withValues(alpha: 0.8),
+                        foregroundColor: theme.primary,
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: () =>
+                          _openCompleteAndFeedbackSheet(ch, activePlan, theme),
+                      icon: const Icon(Icons.add_a_photo_rounded, size: 16),
+                      label: Text(
+                        ch.isCompleted
+                            ? l10n.tr('Kemaskini Gambar & Feedback',
+                                'Update Image & Feedback')
+                            : l10n.tr('Habis Cabaran + Upload Gambar',
+                                'Finish Challenge + Upload Photo'),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ),
                 ],
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: theme.cardTint.withValues(alpha: 0.7),
-                      foregroundColor: theme.primary,
-                      shape: const StadiumBorder(),
-                    ),
-                    onPressed: () =>
-                        _openCompleteAndFeedbackSheet(ch, activePlan, theme),
-                    icon: const Icon(Icons.add_a_photo_rounded, size: 16),
-                    label: Text(
-                      ch.isCompleted
-                          ? 'Kemaskini Gambar & Feedback'
-                          : 'Habis Cabaran + Upload Gambar',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }),
+              ),
+            );
+          }),
 
         const SizedBox(height: 8),
-        // Butang Kapsul Bawah (Gaya "+ Add Product" dalam Rujukan)
         SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
@@ -1401,9 +1880,13 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             ),
             onPressed: () => _openAddHobbyModal(theme),
             icon: const Icon(Icons.add_rounded),
-            label: const Text(
-              'Tambah / Cuba Hobi Baharu',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            label: Text(
+              l10n.tr('Tambah / Cuba Hobi Baharu', 'Add / Try New Hobby'),
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.3,
+              ),
             ),
           ),
         ),
@@ -1412,7 +1895,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
   }
 
   // =========================================================================
-  // TAB 2: PROGRESS / ANALYTIC DASHBOARD (GAYA SKRIN KANAN "MY PROGRESS")
+  // TAB 2: PROGRESS / ANALYTIC DASHBOARD
   // =========================================================================
   Widget _buildAnalyticsTab(HobnexThemeSpec theme) {
     final data = _analytics;
@@ -1432,23 +1915,30 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 100),
       children: [
-        const Text(
-          'My Progress',
-          style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+        Text(
+          l10n.tr('Kemajuan Saya', 'My Progress'),
+          style: theme.headingStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.w900,
+            color: theme.inkColor,
+          ),
         ),
         Text(
-          'Analytic Dashboard perkembangan hobi anda ✨',
-          style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+          l10n.tr('Papan Analitik perkembangan hobi anda ✨',
+              'Your hobby growth Analytics Dashboard ✨'),
+          style: TextStyle(
+            fontSize: 13,
+            color: theme.inkColor.withValues(alpha: 0.72),
+          ),
         ),
         const SizedBox(height: 18),
 
-        // Kad Utama Skor Keseronokan (Gaya Kad "Skin Score 85" dalam Rujukan)
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             gradient: LinearGradient(
               colors: [
-                theme.cardTint.withValues(alpha: 0.65),
+                theme.cardTint.withValues(alpha: 0.75),
                 theme.cardTint,
               ],
             ),
@@ -1457,18 +1947,22 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Hobby Enjoyment Score',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  color: theme.inkColor,
+                ),
               ),
               const SizedBox(height: 8),
               Row(
                 children: [
                   Text(
                     avgEnjoy,
-                    style: TextStyle(
+                    style: theme.headingStyle(
                       fontSize: 42,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w900,
                       color: theme.primary,
                     ),
                   ),
@@ -1477,16 +1971,20 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Hebat! ⭐',
+                        Text(
+                          l10n.tr('Hebat! ⭐', 'Awesome! ⭐'),
                           style: TextStyle(
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w800,
                             fontSize: 16,
+                            color: theme.inkColor,
                           ),
                         ),
                         Text(
-                          '$doneCh daripada $totalCh cabaran telah diselesaikan',
-                          style: const TextStyle(fontSize: 12.5),
+                          l10n.tr(
+                              '$doneCh daripada $totalCh cabaran telah diselesaikan',
+                              '$doneCh of $totalCh challenges completed'),
+                          style:
+                              TextStyle(fontSize: 12.5, color: theme.inkColor),
                         ),
                       ],
                     ),
@@ -1498,12 +1996,11 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         ),
         const SizedBox(height: 14),
 
-        // 2 Kad KPI Ringkas
         Row(
           children: [
             Expanded(
               child: _kpiCard(
-                label: 'Pelan Hobi',
+                label: l10n.tr('Pelan Hobi', 'Hobby Plans'),
                 value: '$totalPlans',
                 icon: Icons.auto_awesome_rounded,
                 theme: theme,
@@ -1512,7 +2009,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: _kpiCard(
-                label: 'Cabaran Siap',
+                label: l10n.tr('Cabaran Siap', 'Challenges Done'),
                 value: '$doneCh / $totalCh',
                 icon: Icons.flag_rounded,
                 theme: theme,
@@ -1522,14 +2019,18 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         ),
         const SizedBox(height: 20),
 
-        // Pecahan Tahap Kesukaran
-        const Text(
-          'Pencapaian Mengikut Tahap Kesukaran',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        Text(
+          l10n.tr('Pencapaian Mengikut Tahap Kesukaran',
+              'Progress by Difficulty Level'),
+          style: theme.headingStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: theme.inkColor,
+          ),
         ),
         const SizedBox(height: 10),
         if (byLevel.isEmpty)
-          const Text('Tiada data cabaran lagi.')
+          Text(l10n.noChallengeData, style: TextStyle(color: theme.inkColor))
         else
           ...byLevel.map((row) {
             final lvl = (row['difficulty_level'] as String).toUpperCase();
@@ -1553,14 +2054,17 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                       Text(
                         lvl,
                         style: TextStyle(
-                          fontWeight: FontWeight.bold,
+                          fontWeight: FontWeight.w800,
                           color: theme.primary,
                         ),
                       ),
                       Text(
-                        '$done / $total selesai',
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600),
+                        '$done / $total ${l10n.finished}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: theme.inkColor,
+                        ),
                       ),
                     ],
                   ),
@@ -1570,7 +2074,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                     child: LinearProgressIndicator(
                       value: progress,
                       minHeight: 8,
-                      backgroundColor: theme.cardTint.withValues(alpha: 0.4),
+                      backgroundColor: theme.cardTint.withValues(alpha: 0.5),
                       color: theme.primary,
                     ),
                   ),
@@ -1580,14 +2084,17 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           }),
         const SizedBox(height: 16),
 
-        // Tema Paling Kerap Dicuba
-        const Text(
-          'Tema Hobi Paling Kerap Dicuba',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        Text(
+          l10n.tr('Tema Hobi Paling Kerap Dicuba', 'Most Tried Hobby Themes'),
+          style: theme.headingStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: theme.inkColor,
+          ),
         ),
         const SizedBox(height: 10),
         if (topThemes.isEmpty)
-          const Text('Belum ada tema dicuba.')
+          Text(l10n.noThemeData, style: TextStyle(color: theme.inkColor))
         else
           ...topThemes.map(
             (t) => Container(
@@ -1609,14 +2116,18 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      t['theme_name'] as String,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      HobnexAgentService.localizeThemeName(
+                          t['theme_name'] as String, widget.locale),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: theme.inkColor,
+                      ),
                     ),
                   ),
                   Text(
-                    '${t['cnt']} pelan',
+                    '${t['cnt']} ${l10n.plans}',
                     style: TextStyle(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w800,
                       color: theme.primary,
                     ),
                   ),
@@ -1652,15 +2163,18 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           const SizedBox(height: 10),
           Text(
             value,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
+            style: theme.headingStyle(
+              fontSize: 21,
+              fontWeight: FontWeight.w900,
               color: theme.primary,
             ),
           ),
           Text(
             label,
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+            style: TextStyle(
+              fontSize: 12,
+              color: theme.inkColor.withValues(alpha: 0.72),
+            ),
           ),
         ],
       ),
@@ -1668,19 +2182,22 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
   }
 
   // =========================================================================
-  // TAB 3: PROFILE & SETTINGS (2 TEMA: PINK & BIRU SAHAJA)
+  // TAB 3: PROFILE & SETTINGS
   // =========================================================================
   Widget _buildSettingsTab(HobnexThemeSpec theme) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 100),
       children: [
         Text(
-          widget.localizations.settingsTitle,
-          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          l10n.settingsTitle,
+          style: theme.headingStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.w900,
+            color: theme.inkColor,
+          ),
         ),
         const SizedBox(height: 16),
 
-        // Kad Profil Ringkas
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
@@ -1692,13 +2209,13 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
             children: [
               _softTextField(
                 controller: _profileNameCtrl,
-                label: 'Nama Pengguna',
+                label: l10n.username,
                 theme: theme,
               ),
               const SizedBox(height: 12),
               _softTextField(
                 controller: _profileAgeCtrl,
-                label: 'Umur',
+                label: l10n.age,
                 theme: theme,
                 keyboardType: TextInputType.number,
               ),
@@ -1707,10 +2224,13 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         ),
         const SizedBox(height: 20),
 
-        // Pilihan 2 Tema Sahaja (Floral Pink & Stars Blue)
-        const Text(
-          'Pilih Tema Aplikasi:',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        Text(
+          l10n.themeApp,
+          style: theme.headingStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: theme.inkColor,
+          ),
         ),
         const SizedBox(height: 10),
         Row(
@@ -1727,7 +2247,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: isSelected
-                        ? preset.cardTint.withValues(alpha: 0.7)
+                        ? preset.cardTint.withValues(alpha: 0.85)
                         : Colors.white.withValues(alpha: 0.95),
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(
@@ -1747,8 +2267,8 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                       Text(
                         preset.label,
                         style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: isSelected ? preset.primary : Colors.black87,
+                          fontWeight: FontWeight.w800,
+                          color: isSelected ? preset.primary : preset.inkColor,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -1757,7 +2277,7 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 11,
-                          color: Colors.grey.shade600,
+                          color: preset.inkColor.withValues(alpha: 0.72),
                         ),
                       ),
                     ],
@@ -1769,27 +2289,30 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         ),
         const SizedBox(height: 20),
 
-        // Pilihan Bahasa
         Text(
-          widget.localizations.chooseLanguage,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          l10n.chooseLanguage,
+          style: theme.headingStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: theme.inkColor,
+          ),
         ),
         const SizedBox(height: 10),
         Container(
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
-            color: theme.cardTint.withValues(alpha: 0.45),
+            color: theme.cardTint.withValues(alpha: 0.65),
             borderRadius: BorderRadius.circular(26),
           ),
           child: Row(
             children: [
               _langPill(
-                label: widget.localizations.bahasaMalaysia,
+                label: l10n.bahasaMalaysia,
                 code: 'ms',
                 theme: theme,
               ),
               _langPill(
-                label: widget.localizations.english,
+                label: l10n.english,
                 code: 'en',
                 theme: theme,
               ),
@@ -1798,7 +2321,6 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
         ),
         const SizedBox(height: 22),
 
-        // Butang Simpan
         SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
@@ -1833,27 +2355,26 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
               }
               if (!mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Profil & tema berjaya dikemaskini!'),
+                SnackBar(
+                  content: Text(l10n.saved),
                 ),
               );
             },
             icon: const Icon(Icons.save_rounded),
-            label: const Text(
-              'Simpan Perubahan Profil & Tema',
-              style: TextStyle(fontWeight: FontWeight.bold),
+            label: Text(
+              l10n.saveChanges,
+              style: const TextStyle(fontWeight: FontWeight.w800),
             ),
           ),
         ),
         const SizedBox(height: 12),
 
-        // Butang Log Out
         SizedBox(
           width: double.infinity,
           child: OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.red,
-              backgroundColor: Colors.white.withValues(alpha: 0.9),
+              backgroundColor: Colors.white.withValues(alpha: 0.92),
               side: const BorderSide(color: Colors.redAccent),
               shape: const StadiumBorder(),
               padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1863,7 +2384,10 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
               widget.onLogout();
             },
             icon: const Icon(Icons.logout_rounded),
-            label: const Text('Log Out'),
+            label: Text(
+              l10n.logout,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
           ),
         ),
       ],
@@ -1889,8 +2413,10 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
           child: Text(
             label,
             style: TextStyle(
-              fontWeight: active ? FontWeight.bold : FontWeight.w500,
-              color: active ? theme.primary : Colors.grey.shade700,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+              color: active
+                  ? theme.primary
+                  : theme.inkColor.withValues(alpha: 0.72),
             ),
           ),
         ),
@@ -1907,6 +2433,11 @@ class _HobnexHomeScreenState extends State<HobnexHomeScreen> {
     return TextField(
       controller: controller,
       keyboardType: keyboardType,
+      style: TextStyle(
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.2,
+        color: theme.inkColor,
+      ),
       decoration: InputDecoration(
         labelText: label,
         filled: true,
