@@ -1,16 +1,20 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/hobnex_models.dart';
 
 class HobnexAgentService {
-  static const String _geminiApiKey =
-      'AQ.Ab8RN6LFvWB1f73se_OEmlVUetSxK1vyC0wvRvB0KPuMEEvG-Q';
+  static const String _workerUrl =
+      'https://hobnex-api.sarahamani0620.workers.dev';
 
   static const List<Map<String, String>> twelveHobbyThemes = [
     {'name': 'Seni & Lukisan', 'en': 'Art & Drawing', 'icon': '🎨'},
     {'name': 'Kraf & DIY', 'en': 'Crafts & DIY', 'icon': '✂️'},
-    {'name': 'Fotografi & Videografi', 'en': 'Photography & Videography', 'icon': '📸'},
+    {
+      'name': 'Fotografi & Videografi',
+      'en': 'Photography & Videography',
+      'icon': '📸'
+    },
     {'name': 'Muzik & Audio', 'en': 'Music & Audio', 'icon': '🎵'},
     {'name': 'Penulisan Kreatif', 'en': 'Creative Writing', 'icon': '✍️'},
     {'name': 'Masakan & Pastri', 'en': 'Cooking & Baking', 'icon': '🧁'},
@@ -40,16 +44,9 @@ class HobnexAgentService {
     List<String> pastFeedbackHistory = const [],
     String locale = 'ms',
   }) async {
-    final apiKey = _geminiApiKey.trim();
     final isEn = locale == 'en';
     final displayTheme = localizeThemeName(selectedTheme, locale);
     final cleanResources = availableResources.trim();
-
-    if (apiKey.isEmpty) {
-      throw Exception(isEn
-          ? 'API Key is empty. Please enter your Gemini API key.'
-          : 'API Key kosong. Sila masukkan kunci Gemini API anda.');
-    }
 
     final budgetRule = isEn
         ? (budget <= 0
@@ -138,9 +135,7 @@ MUST reply in valid JSON format only with this exact structure:
     int lastStatusCode = 0;
 
     for (final modelName in fallbackModels) {
-      final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=$apiKey',
-      );
+      final uri = Uri.parse('$_workerUrl?model=$modelName');
 
       final res = await http
           .post(
@@ -150,7 +145,8 @@ MUST reply in valid JSON format only with this exact structure:
           )
           .timeout(const Duration(seconds: 25));
 
-      debugPrint('Gemini [$modelName] HTTP Status: ${res.statusCode}');
+      debugPrint(
+          'Gemini via Cloudflare [$modelName] Status: ${res.statusCode}');
       if (res.statusCode == 200) {
         response = res;
         break;
